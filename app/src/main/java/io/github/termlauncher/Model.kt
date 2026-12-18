@@ -134,8 +134,6 @@ data class Config(
     val notifCount: Boolean = false,
     val notifSection: Boolean = false,
     val notifPanel: Boolean = false,
-    /** Testo completo delle notifiche, oppure una riga sola. */
-    val notifFull: Boolean = true,
 ) {
     fun sanitized(): Config {
         val known = blocks.distinctBy { it.type }

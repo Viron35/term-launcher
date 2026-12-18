@@ -13,6 +13,7 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.text.format.DateFormat
 import android.text.format.DateUtils
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -158,6 +159,7 @@ fun NotesScreen(m: LauncherModel, close: () -> Unit, show: (Sheet) -> Unit) {
     val look = LocalLook.current
     val context = LocalContext.current
     val list = rememberLazyListState()
+    var expanded by remember { mutableStateOf(emptySet<Pair<String, NoteLine>>()) }
     val groups = groupRecent(Notes.items, { it.app }, { it.time })
     Column(Modifier.fillMaxSize().padding(top = 12.dp).edgeSwipe({ false }, { false }, {}, {}, onLeft = close)) {
         Row(Modifier.fillMaxWidth()) {
@@ -176,12 +178,13 @@ fun NotesScreen(m: LauncherModel, close: () -> Unit, show: (Sheet) -> Unit) {
                     }
                 }
                 items(rows) { (note, line) ->
+                    val id = note.key to line
                     val indent = when (look.theme.align) {
                         Align.LEFT -> Modifier.padding(start = 20.dp)
                         Align.CENTER -> Modifier
                         Align.RIGHT -> Modifier.padding(end = 20.dp)
                     }
-                    NoteRow(timeText(context, line.time), line, m.config.notifFull, indent, { Notes.dismiss(note) }) {
+                    NoteRow(timeText(context, line.time), line, id in expanded, { expanded = if (id in expanded) expanded - id else expanded + id }, indent, { Notes.dismiss(note) }) {
                         if (Notes.open(context, note)) close() else item?.let { close(); m.open(it) }
                     }
                 }
@@ -191,18 +194,23 @@ fun NotesScreen(m: LauncherModel, close: () -> Unit, show: (Sheet) -> Unit) {
     }
 }
 
-/** Ora e mittente sulla prima riga; il testo sempre sotto, rientrato di due spazi rispetto al mittente. */
+/**
+ * Una riga sola: "ora mittente: testo". Se non ci sta compare un segno e il primo tocco la espande;
+ * da aperta il testo va sotto il mittente, rientrato di due spazi.
+ */
 @Composable
-private fun NoteRow(time: String, line: NoteLine, full: Boolean, modifier: Modifier, onLongClick: () -> Unit, onClick: () -> Unit) {
+private fun NoteRow(
+    time: String, line: NoteLine, expanded: Boolean, toggle: () -> Unit, modifier: Modifier, onLongClick: () -> Unit, onClick: () -> Unit,
+) {
     val look = LocalLook.current
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val twoSpaces = remember(look, density) { with(density) { measurer.measure("  ", look.style).size.width.toDp() } }
-    val gap = twoSpaces / 2
-    val lines = if (full) Int.MAX_VALUE else 1
+    var overflows by remember(line, look) { mutableStateOf(false) }
+    val style = look.style
+    val marker = style.copy(color = look.accent)
     val head = look.theme.format(line.head)
     val body = look.theme.format(line.body)
-    val left = look.theme.align == Align.LEFT
     Box(
         modifier.fillMaxWidth(),
         contentAlignment = when (look.theme.align) {
@@ -211,20 +219,22 @@ private fun NoteRow(time: String, line: NoteLine, full: Boolean, modifier: Modif
             Align.RIGHT -> Alignment.CenterEnd
         },
     ) {
-        val touch = Modifier.combinedClickable(onLongClick = onLongClick, onClick = onClick).padding(vertical = (look.theme.spacing / 2f).dp)
-        if (left) Row(touch) {
-            BasicText(time, Modifier.padding(end = gap), style = look.style)
-            Column {
-                if (head.isNotEmpty()) BasicText(head, style = look.style, maxLines = lines, overflow = TextOverflow.Ellipsis)
-                if (body.isNotEmpty()) BasicText(
-                    body, Modifier.padding(start = if (head.isEmpty()) 0.dp else twoSpaces),
-                    style = look.style, maxLines = lines, overflow = TextOverflow.Ellipsis,
+        val click = if (overflows && !expanded) toggle else onClick
+        Row(Modifier.combinedClickable(onLongClick = onLongClick, onClick = click).padding(vertical = (look.theme.spacing / 2f).dp)) {
+            BasicText(time, Modifier.padding(end = twoSpaces / 2), style = style)
+            if (!expanded) {
+                BasicText(
+                    "$head $body".trim(), Modifier.weight(1f, fill = false), style = style, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    onTextLayout = { if (it.hasVisualOverflow) overflows = true },
                 )
+                if (overflows) BasicText(look.more, Modifier.padding(start = twoSpaces), style = marker)
+            } else {
+                Column(Modifier.weight(1f, fill = false)) {
+                    if (head.isNotEmpty()) BasicText(head, style = style)
+                    if (body.isNotEmpty()) BasicText(body, Modifier.padding(start = if (head.isEmpty()) 0.dp else twoSpaces), style = style)
+                }
+                BasicText(look.less, Modifier.clickable(onClick = toggle).padding(horizontal = twoSpaces), style = marker)
             }
-        } else Column(touch, horizontalAlignment = if (look.theme.align == Align.CENTER) Alignment.CenterHorizontally else Alignment.End) {
-            val style = look.style.copy(textAlign = look.textAlign)
-            BasicText("$time $head".trim(), style = style, maxLines = lines, overflow = TextOverflow.Ellipsis)
-            if (body.isNotEmpty()) BasicText(body, style = style, maxLines = lines, overflow = TextOverflow.Ellipsis)
         }
     }
 }

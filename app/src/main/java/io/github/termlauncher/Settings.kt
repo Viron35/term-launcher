@@ -141,7 +141,6 @@ fun Settings(m: LauncherModel, close: () -> Unit, requestDefault: () -> Unit, sh
             Row2("numero accanto alle app", yes(c.notifCount)) { m.update { it.copy(notifCount = !it.notifCount) }; needAccess(!c.notifCount) }
             Row2("in cima a tutte le app", yes(c.notifSection)) { m.update { it.copy(notifSection = !it.notifSection) }; needAccess(!c.notifSection) }
             Row2("swipe a destra nella home", yes(c.notifPanel)) { m.update { it.copy(notifPanel = !it.notifPanel) }; needAccess(!c.notifPanel) }
-            Row2("testo delle notifiche", if (c.notifFull) "completo" else "una riga") { m.update { it.copy(notifFull = !it.notifFull) } }
 
             Head("meteo")
             Row2("città", c.city?.name ?: "da scegliere") { show(Sheet.PickCity) }

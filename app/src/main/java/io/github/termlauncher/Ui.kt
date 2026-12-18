@@ -80,6 +80,8 @@ class Look(val theme: Theme, font: FontFamily) {
     val allApps = pick("ls ~/apps", "Tutte le app")
     val settings = pick("./impostazioni", "Impostazioni")
     fun backTo(s: String) = if (plain) "‹ " + ui(s) else "< $s"
+    val more = pick("[+]", "▾")
+    val less = pick("[-]", "▴")
     val ok = pick("[ ok ]", "OK")
     val emptyHome = pick("# scorri verso l'alto e tieni premuta un'app per metterla qui", "Scorri verso l'alto e tieni premuta un'app per metterla qui")
     fun web(q: String) = if (plain) theme.format("Cerca sul web: ") + q else "web: $q"
