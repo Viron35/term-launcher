@@ -1,0 +1,280 @@
+package io.github.termlauncher
+
+import android.app.AlarmManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.net.Uri
+import android.os.BatteryManager
+import android.provider.AlarmClock
+import android.text.format.DateFormat
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun Home(
+    m: LauncherModel, openDrawer: () -> Unit, openSettings: () -> Unit, openNotifications: () -> Unit, show: (Sheet) -> Unit,
+) {
+    val look = LocalLook.current
+    val c = m.config
+    val focus = LocalFocusManager.current
+    val scroll = rememberScrollState()
+    var query by remember { mutableStateOf("") }
+    val reset = { query = ""; focus.clearFocus() }
+    val launch = { a: AppItem -> reset(); m.open(a) }
+    BackHandler { reset() }
+    LaunchedEffect(m.homePresses) { reset(); scroll.scrollTo(0) }
+
+    val arrangement = when (c.theme.align) {
+        Align.LEFT -> Arrangement.spacedBy(16.dp, Alignment.Start)
+        Align.CENTER -> Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally)
+        Align.RIGHT -> Arrangement.spacedBy(16.dp, Alignment.End)
+    }
+    val searching = query.isNotBlank()
+
+    BoxWithConstraints(
+        Modifier.fillMaxSize().edgeSwipe(
+            canUp = { !scroll.canScrollForward && !searching }, canDown = { !scroll.canScrollBackward && !searching },
+            onUp = { reset(); openDrawer() }, onDown = openNotifications,
+        ),
+    ) {
+        Column(
+            Modifier.fillMaxSize().verticalScroll(scroll).heightIn(min = maxHeight)
+                .pointerInput(Unit) { detectTapGestures(onLongPress = { openSettings() }, onTap = { reset() }) }
+                .padding(vertical = 12.dp),
+            verticalArrangement = if (c.bottom) Arrangement.Bottom else Arrangement.Top,
+        ) {
+            // Le righe informative consecutive (ora, data...) stanno sulla stessa riga.
+            val groups = mutableListOf<MutableList<BlockType>>()
+            for (b in c.blocks) {
+                if (!b.on || (searching && b.type != BlockType.SEARCH)) continue
+                if (b.type.isInfo && groups.lastOrNull()?.first()?.isInfo == true) groups.last() += b.type
+                else groups += mutableListOf(b.type)
+            }
+            for (g in groups) key(g.first()) {
+                when (g.first()) {
+                    BlockType.WEATHER -> WeatherLine(m, show)
+                    BlockType.SEARCH -> Column {
+                        val go = { val q = query.trim(); if (q.isNotEmpty()) { reset(); m.searchWeb(q) } }
+                        Gap()
+                        InputLine(query, { query = it }, "> cerca_", onDone = go)
+                        if (searching) {
+                            search(m.visible, query) { it.label }.take(8).forEach { a ->
+                                key(a.key) { AppLine(a, onLongClick = { show(Sheet.App(a.key)) }) { launch(a) } }
+                            }
+                            Line("web: ${query.trim()}", Modifier.fillMaxWidth(), accent = true, onClick = go)
+                        }
+                    }
+                    BlockType.APPS -> Column { Gap(); HomeApps(m, show, launch) }
+                    BlockType.DRAWER -> Column {
+                        Gap()
+                        Line("ls ~/apps", Modifier.fillMaxWidth(), accent = true) { openDrawer() }
+                    }
+                    else -> FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = arrangement) { g.forEach { InfoItem(m, it) } }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Gap() = Spacer(Modifier.height((8 + LocalLook.current.theme.spacing).dp))
+
+@Composable
+private fun HomeApps(m: LauncherModel, show: (Sheet) -> Unit, launch: (AppItem) -> Unit) {
+    val align = LocalLook.current.theme.align
+    if (m.config.home.isEmpty()) {
+        Line("# scorri verso l'alto e tieni premuta un'app per metterla qui", Modifier.fillMaxWidth())
+    }
+    for (e in m.config.home) {
+        if (e.folder != null) key("~" + e.folder) {
+            Line(
+                "~/" + LocalLook.current.theme.format(e.folder) + if (e.open) "" else " +", Modifier.fillMaxWidth(), accent = true,
+                onLongClick = { show(Sheet.Folder(e.folder)) },
+            ) { m.update { it.toggleFolder(e.folder) } }
+            val indent = Modifier.padding(start = if (align == Align.LEFT) 20.dp else 0.dp, end = if (align == Align.RIGHT) 20.dp else 0.dp)
+            if (e.open) e.apps.mapNotNull { m.byKey[it] }.forEach { a ->
+                key(a.key) { AppLine(a, indent, onLongClick = { show(Sheet.App(a.key)) }) { launch(a) } }
+            }
+        } else m.byKey[e.app]?.let { a ->
+            key(a.key) { AppLine(a, onLongClick = { show(Sheet.App(a.key)) }) { launch(a) } }
+        }
+    }
+}
+
+@Composable
+private fun WeatherLine(m: LauncherModel, show: (Sheet) -> Unit) {
+    val c = m.config
+    val w = m.weather
+    val configured = c.city != null || c.autoLocation
+    val text = when {
+        !configured -> "meteo: scegli la città"
+        w != null -> {
+            val old = System.currentTimeMillis() - w.at > 2 * 3_600_000L
+            c.theme.format(w.line()) + if (old) " (ore ${DateFormat.getTimeFormat(LocalContext.current).format(Date(w.at))})" else ""
+        }
+        m.weatherFailed -> "meteo: non disponibile"
+        else -> "meteo: ..."
+    }
+    Line(text, Modifier.fillMaxWidth(), onLongClick = { show(Sheet.PickCity) }) {
+        val app = c.weatherApp?.let { m.byKey[it] }
+        when {
+            !configured -> show(Sheet.PickCity)
+            app != null -> m.open(app)
+            else -> show(Sheet.PickWeatherApp)
+        }
+    }
+}
+
+@Composable
+private fun InfoItem(m: LauncherModel, type: BlockType) {
+    val context = LocalContext.current
+    var tick by remember { mutableIntStateOf(0) }
+    DisposableEffect(type) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) { tick++; if (type == BlockType.TIME) m.refreshWeather() }
+        }
+        context.registerReceiver(
+            receiver,
+            IntentFilter().apply {
+                when (type) {
+                    BlockType.BATTERY -> addAction(Intent.ACTION_BATTERY_CHANGED)
+                    BlockType.ALARM -> addAction(AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED)
+                    else -> {
+                        addAction(Intent.ACTION_TIME_TICK)
+                        addAction(Intent.ACTION_TIME_CHANGED)
+                        addAction(Intent.ACTION_TIMEZONE_CHANGED)
+                    }
+                }
+            },
+        )
+        onDispose { context.unregisterReceiver(receiver) }
+    }
+    val text = remember(tick, type) {
+        when (type) {
+            BlockType.TIME -> DateFormat.getTimeFormat(context).format(Date())
+            BlockType.DATE -> dateText("EEEdMMM", Date())
+            BlockType.BATTERY ->
+                "bat " + context.getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) + "%"
+            else -> {
+                val next = context.getSystemService(AlarmManager::class.java).nextAlarmClock?.triggerTime?.let { Date(it) }
+                "sveglia " + (next?.let { dateText("EEE", it) + " " + DateFormat.getTimeFormat(context).format(it) } ?: "no")
+            }
+        }
+    }
+    Line(LocalLook.current.theme.format(text), accent = type == BlockType.TIME) {
+        m.start(
+            when (type) {
+                BlockType.DATE -> Intent(Intent.ACTION_VIEW, Uri.parse("content://com.android.calendar/time/${System.currentTimeMillis()}"))
+                BlockType.BATTERY -> Intent(Intent.ACTION_POWER_USAGE_SUMMARY)
+                else -> Intent(AlarmClock.ACTION_SHOW_ALARMS)
+            },
+        )
+    }
+}
+
+private fun dateText(skeleton: String, d: Date): String {
+    val l = Locale.getDefault()
+    return SimpleDateFormat(DateFormat.getBestDateTimePattern(l, skeleton), l).format(d)
+}
+
+@Composable
+fun Drawer(m: LauncherModel, close: () -> Unit, openSettings: () -> Unit, show: (Sheet) -> Unit) {
+    val look = LocalLook.current
+    val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    var query by remember { mutableStateOf("") }
+    val shown = remember(m.visible, query) { search(m.visible, query) { it.label } }
+    val letters = remember(shown) {
+        shown.withIndex().groupBy({ indexLetter(it.value.label) }, { it.index }).map { it.key to it.value.first() }.sortedBy { it.second }
+    }
+    val launch = { a: AppItem -> close(); m.open(a) }
+    LaunchedEffect(query) { list.scrollToItem(0) }
+
+    Column(
+        Modifier.fillMaxSize().padding(top = 12.dp).edgeSwipe(
+            canUp = { false }, canDown = { !list.canScrollBackward }, onUp = {}, onDown = close,
+        ),
+    ) {
+        Line("./impostazioni", Modifier.fillMaxWidth(), accent = true, onClick = openSettings)
+        InputLine(query, { query = it }, "> filtra_", action = androidx.compose.ui.text.input.ImeAction.Go) {
+            if (query.isNotBlank()) shown.firstOrNull()?.let(launch)
+        }
+        Gap()
+        Row(Modifier.weight(1f)) {
+            LazyColumn(Modifier.weight(1f).fillMaxSize(), list) {
+                items(shown, key = { it.key }) { a -> AppLine(a, onLongClick = { show(Sheet.App(a.key)) }) { launch(a) } }
+            }
+            if (query.isBlank() && letters.size > 1) {
+                Column(
+                    Modifier.width(32.dp).fillMaxSize().pointerInput(letters) {
+                        awaitEachGesture {
+                            var y = awaitFirstDown().also { it.consume() }.position.y
+                            while (true) {
+                                val i = (y / size.height * letters.size).toInt().coerceIn(letters.indices)
+                                scope.launch { list.scrollToItem(letters[i].second) }
+                                val change = awaitPointerEvent().changes.first()
+                                change.consume()
+                                if (!change.pressed) break
+                                y = change.position.y
+                            }
+                        }
+                    },
+                    verticalArrangement = Arrangement.SpaceEvenly,
+                ) {
+                    letters.forEach { (letter, _) ->
+                        BasicText(
+                            letter.toString(), Modifier.fillMaxWidth(),
+                            style = look.style.copy(color = look.accent, fontSize = 13.sp, textAlign = TextAlign.End),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

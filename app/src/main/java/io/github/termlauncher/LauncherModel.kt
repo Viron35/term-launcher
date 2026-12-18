@@ -1,0 +1,219 @@
+package io.github.termlauncher
+
+import android.Manifest
+import android.app.Application
+import android.content.ComponentName
+import android.content.Intent
+import android.content.pm.LauncherApps
+import android.content.pm.PackageManager
+import android.graphics.Typeface
+import android.location.Location
+import android.location.LocationManager
+import android.net.Uri
+import android.os.Build
+import android.os.UserHandle
+import android.os.UserManager
+import android.widget.Toast
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.font.FontFamily
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
+import java.text.Collator
+import kotlin.coroutines.resume
+import kotlin.math.abs
+
+class AppItem(val key: String, val label: String, val component: ComponentName, val user: UserHandle)
+
+private const val WEATHER_MAX_AGE = 30 * 60_000L
+
+class LauncherModel(private val app: Application) : AndroidViewModel(app) {
+    private val prefs = app.getSharedPreferences("launcher", 0)
+    private val launcherApps = app.getSystemService(LauncherApps::class.java)
+    private val users = app.getSystemService(UserManager::class.java)
+    private val fontFile = File(app.filesDir, "font")
+
+    var config by mutableStateOf(decodeConfig(prefs.getString("config", null)))
+        private set
+    private var installed by mutableStateOf<List<AppItem>>(emptyList())
+    var weather by mutableStateOf(
+        prefs.getString("weather", null)?.let { runCatching { json.decodeFromString<Weather>(it) }.getOrNull() },
+    )
+        private set
+    var weatherFailed by mutableStateOf(false)
+        private set
+    var userFont by mutableStateOf(loadFont(fontFile))
+        private set
+
+    /** Cresce a ogni pressione del tasto home. */
+    var homePresses by mutableIntStateOf(0)
+
+    /** App installate, con i nomi scelti dall'utente, in ordine alfabetico. */
+    val apps by derivedStateOf {
+        val collator = Collator.getInstance()
+        installed.map { a -> config.names[a.key]?.let { AppItem(a.key, it, a.component, a.user) } ?: a }
+            .sortedWith { a, b -> collator.compare(a.label, b.label) }
+    }
+    val byKey by derivedStateOf { apps.associateBy { it.key } }
+    val visible by derivedStateOf { apps.filter { it.key !in config.hidden } }
+
+    private val callback = object : LauncherApps.Callback() {
+        override fun onPackageRemoved(packageName: String, user: UserHandle) {
+            installed.filter { it.component.packageName == packageName && it.user == user }
+                .forEach { gone -> update { it.removeFromHome(gone.key) } }
+            reload()
+        }
+        override fun onPackageAdded(packageName: String, user: UserHandle) = reload()
+        override fun onPackageChanged(packageName: String, user: UserHandle) = reload()
+        override fun onPackagesAvailable(names: Array<out String>, user: UserHandle, replacing: Boolean) = reload()
+        override fun onPackagesUnavailable(names: Array<out String>, user: UserHandle, replacing: Boolean) = reload()
+    }
+
+    init {
+        launcherApps.registerCallback(callback)
+        reload()
+    }
+
+    override fun onCleared() = launcherApps.unregisterCallback(callback)
+
+    fun update(change: (Config) -> Config) {
+        config = change(config)
+        prefs.edit().putString("config", json.encodeToString(Config.serializer(), config)).apply()
+    }
+
+    fun theme(change: (Theme) -> Theme) = update { it.copy(theme = change(it.theme)) }
+
+    private var reloadJob: Job? = null
+
+    private fun reload() {
+        reloadJob?.cancel()
+        reloadJob = viewModelScope.launch {
+            installed = withContext(Dispatchers.IO) {
+                users.userProfiles.flatMap { user ->
+                    val serial = users.getSerialNumberForUser(user)
+                    runCatching { launcherApps.getActivityList(null, user) }.getOrDefault(emptyList())
+                        .filter { it.componentName.packageName != app.packageName }
+                        .map { AppItem("${it.componentName.flattenToShortString()}#$serial", it.label.toString(), it.componentName, user) }
+                }
+            }
+        }
+    }
+
+    fun toast(text: String) = Toast.makeText(app, text, Toast.LENGTH_SHORT).show()
+
+    fun open(a: AppItem) {
+        runCatching { launcherApps.startMainActivity(a.component, a.user, null, null) }
+            .onFailure { toast("impossibile aprire ${a.label}") }
+    }
+
+    fun info(a: AppItem) {
+        runCatching { launcherApps.startAppDetailsActivity(a.component, a.user, null, null) }
+            .onFailure { toast("informazioni non disponibili") }
+    }
+
+    fun uninstall(a: AppItem) = start(
+        Intent(Intent.ACTION_DELETE, Uri.parse("package:${a.component.packageName}")).putExtra(Intent.EXTRA_USER, a.user),
+    )
+
+    fun start(intent: Intent) {
+        runCatching { app.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            .onFailure { toast("nessuna app per questa azione") }
+    }
+
+    fun searchWeb(query: String) =
+        start(Intent(Intent.ACTION_VIEW, Uri.parse(config.searchUrl.replace("%s", Uri.encode(query)))))
+
+    // --- meteo
+
+    private var weatherJob: Job? = null
+
+    fun refreshWeather(force: Boolean = false) {
+        if (config.blocks.none { it.type == BlockType.WEATHER && it.on }) return
+        if (force) weatherJob?.cancel() else if (weatherJob?.isActive == true) return
+        val w = weather
+        val fresh = w != null && abs(System.currentTimeMillis() - w.at) < WEATHER_MAX_AGE
+        if (fresh && !force) return
+        weatherJob = viewModelScope.launch {
+            try {
+                val place = (if (config.autoLocation) locate() else null) ?: config.city ?: return@launch
+                val new = fetchWeather(place)
+                weather = new
+                weatherFailed = false
+                prefs.edit().putString("weather", json.encodeToString(Weather.serializer(), new)).apply()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                weatherFailed = true
+            }
+        }
+    }
+
+    fun setCity(c: City) {
+        update { it.copy(city = c, autoLocation = false) }
+        weather = null
+        refreshWeather(force = true)
+    }
+
+    fun setAutoLocation(on: Boolean) {
+        update { it.copy(autoLocation = on) }
+        weather = null
+        refreshWeather(force = true)
+    }
+
+    private suspend fun locate(): City? {
+        if (app.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) return null
+        val lm = app.getSystemService(LocationManager::class.java)
+        val provider = listOf("fused", LocationManager.NETWORK_PROVIDER).firstOrNull { it in lm.allProviders } ?: return null
+        val current: Location? = if (Build.VERSION.SDK_INT < 30) null else withTimeoutOrNull(15_000) {
+            suspendCancellableCoroutine { cont ->
+                lm.getCurrentLocation(provider, null, app.mainExecutor) { if (cont.isActive) cont.resume(it) }
+            }
+        }
+        val l = current ?: lm.getLastKnownLocation(provider) ?: return null
+        return City("qui", l.latitude, l.longitude)
+    }
+
+    // --- file
+
+    fun export(uri: Uri, themeOnly: Boolean) {
+        val file = if (themeOnly) ExportFile(theme = config.theme) else ExportFile(config = config)
+        runCatching {
+            app.contentResolver.openOutputStream(uri, "wt")!!.use {
+                it.write(json.encodeToString(ExportFile.serializer(), file).toByteArray())
+            }
+        }.onSuccess { toast("esportato") }.onFailure { toast("esportazione non riuscita") }
+    }
+
+    fun import(uri: Uri) {
+        val text = runCatching { app.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() } }.getOrNull()
+        val new = text?.let { importInto(config, it) } ?: return toast("file non valido")
+        update { new }
+        weather = null
+        refreshWeather(force = true)
+        toast("importato")
+    }
+
+    fun importFont(uri: Uri) {
+        val tmp = File(app.cacheDir, "font")
+        runCatching { app.contentResolver.openInputStream(uri)!!.use { i -> tmp.outputStream().use { i.copyTo(it) } } }
+        if (loadFont(tmp) == null) return toast("font non valido")
+        tmp.copyTo(fontFile, overwrite = true)
+        tmp.delete()
+        userFont = loadFont(fontFile)
+        theme { it.copy(font = "file") }
+    }
+
+    private fun loadFont(f: File): FontFamily? =
+        if (!f.exists()) null else runCatching { Typeface.Builder(f).build() }.getOrNull()?.let { FontFamily(it) }
+}
