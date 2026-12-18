@@ -5,6 +5,11 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+// Chiave di release e password stanno fuori dal repo: le crea scripts/crea-chiave.sh.
+val keyDir = file(System.getenv("TERM_LAUNCHER_KEYS") ?: "${System.getProperty("user.home")}/.term-launcher")
+val releaseKey = keyDir.resolve("release.jks")
+val passwordFile = keyDir.resolve("password")
+
 android {
     namespace = "io.github.termlauncher"
     compileSdk = 36
@@ -14,6 +19,25 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
+    }
+    signingConfigs {
+        if (releaseKey.exists() && passwordFile.exists()) {
+            create("release") {
+                storeFile = releaseKey
+                storePassword = passwordFile.readText().trimEnd('\n')
+                keyAlias = "term-launcher"
+                keyPassword = storePassword
+            }
+        }
+    }
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            // Senza chiave l'APK viene prodotto non firmato.
+            signingConfig = signingConfigs.findByName("release")
+        }
     }
     buildFeatures { compose = true }
     compileOptions {
