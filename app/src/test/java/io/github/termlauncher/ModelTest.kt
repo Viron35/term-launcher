@@ -68,7 +68,9 @@ class ModelTest {
 
     @Test fun `righe e conteggi delle notifiche`() {
         val lines = listOf(NoteLine(1, "giulio", "ciao\n  come va"), NoteLine(2, "tu", "bene", mine = true), NoteLine(3, "", "solo testo"))
-        assertEquals(listOf("giulio: ciao come va", "tu: bene", "solo testo"), lines.map { it.show() })
+        assertEquals(listOf("giulio:" to "ciao come va", "tu:" to "bene", "" to "solo testo"), lines.map { it.head to it.body })
+        assertEquals("solo titolo", NoteLine(1, "solo titolo", " ").head)
+        assertEquals(listOf(true, false), listOf(NoteLine(1, " ", "\n").isEmpty, lines[0].isEmpty))
         assertEquals(2, noteCount(lines))
         assertEquals(1, noteCount(lines.filter { it.mine }))
         assertEquals(" [2]", badge(2))

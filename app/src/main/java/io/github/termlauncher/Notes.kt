@@ -4,6 +4,7 @@ import android.app.ActivityOptions
 import android.app.Notification
 import android.app.PendingIntent
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
@@ -12,6 +13,8 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.text.format.DateFormat
 import android.text.format.DateUtils
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,20 +23,32 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationCompat
 import java.util.Date
 
+private val SPACES = Regex("\\s+")
+
 /** Un messaggio dentro una notifica. [mine] indica le risposte scritte dall'utente. */
 data class NoteLine(val time: Long, val who: String, val text: String, val mine: Boolean = false) {
-    fun show() = listOf(who, text).filter { it.isNotBlank() }.joinToString(": ").replace(Regex("\\s+"), " ").trim()
+    val body = text.replace(SPACES, " ").trim()
+
+    /** Mittente o titolo, con i due punti se sotto c'è un testo. */
+    val head = who.replace(SPACES, " ").trim().let { if (it.isNotEmpty() && body.isNotEmpty()) "$it:" else it }
+    val isEmpty get() = head.isEmpty() && body.isEmpty()
 }
 
 /** Quanti messaggi nuovi porta una notifica: le proprie risposte non contano. */
@@ -44,7 +59,7 @@ fun <T, G> groupRecent(items: List<T>, group: (T) -> G, time: (T) -> Long): List
     items.groupBy(group).map { it.key to it.value.sortedBy(time) }.sortedByDescending { time(it.second.last()) }
 
 class Note(
-    val key: String, val app: Pair<String, UserHandle>, val lines: List<NoteLine>,
+    val key: String, val app: Pair<String, UserHandle>, val appName: String, val lines: List<NoteLine>,
     val intent: PendingIntent?, val autoCancel: Boolean,
 ) {
     val count = noteCount(lines)
@@ -101,9 +116,20 @@ class NoteService : NotificationListenerService() {
     private val StatusBarNotification.isSummary get() = notification.flags and Notification.FLAG_GROUP_SUMMARY != 0
 
     private fun note(s: StatusBarNotification): Note? {
-        val lines = lines(s.notification, s.postTime).filter { it.show().isNotEmpty() }
+        val lines = lines(s.notification, s.postTime).filterNot { it.isEmpty }
         if (lines.isEmpty()) return null
-        return Note(s.key, s.packageName to s.user, lines, s.notification.contentIntent, s.notification.flags and Notification.FLAG_AUTO_CANCEL != 0)
+        return Note(s.key, s.packageName to s.user, appName(s), lines, s.notification.contentIntent, s.notification.flags and Notification.FLAG_AUTO_CANCEL != 0)
+    }
+
+    /** Serve per i componenti di sistema che non sono nell'elenco delle app, come il meteo Samsung. */
+    private fun appName(s: StatusBarNotification): String {
+        val fromSystem = { packageManager.getApplicationInfo(s.packageName, 0) }
+        @Suppress("DEPRECATION")
+        val fromNotification = { s.notification.extras.getParcelable<ApplicationInfo>("android.appInfo") }
+        return listOf(fromSystem, fromNotification).firstNotNullOfOrNull { source ->
+            runCatching { source()?.let { packageManager.getApplicationLabel(it).toString() } }.getOrNull()
+                ?.takeIf { it.isNotBlank() && it != s.packageName }
+        } ?: s.packageName
     }
 
     private fun lines(n: Notification, posted: Long): List<NoteLine> {
@@ -145,7 +171,7 @@ fun NotesScreen(m: LauncherModel, close: () -> Unit, show: (Sheet) -> Unit) {
                 val item = m.apps.firstOrNull { it.component.packageName == app.first && it.user == app.second }
                 val rows = notes.flatMap { n -> n.lines.map { n to it } }.sortedBy { it.second.time }
                 item(key = "$app") {
-                    TextLine(look.theme.format(item?.label ?: app.first) + " [${notes.sumOf { it.count }}]:", Modifier.padding(top = 8.dp), accent = true) {
+                    TextLine(look.theme.format(item?.label ?: notes.last().appName) + " [${notes.sumOf { it.count }}]:", Modifier.padding(top = 8.dp), accent = true) {
                         item?.let { close(); m.open(it) }
                     }
                 }
@@ -155,14 +181,51 @@ fun NotesScreen(m: LauncherModel, close: () -> Unit, show: (Sheet) -> Unit) {
                         Align.CENTER -> Modifier
                         Align.RIGHT -> Modifier.padding(end = 20.dp)
                     }
-                    TextLine(
-                        timeText(context, line.time) + " " + look.theme.format(line.show()), indent,
-                        maxLines = if (m.config.notifFull) Int.MAX_VALUE else 1, onLongClick = { Notes.dismiss(note) },
-                    ) { if (Notes.open(context, note)) close() else item?.let { close(); m.open(it) } }
+                    NoteRow(timeText(context, line.time), line, m.config.notifFull, indent, { Notes.dismiss(note) }) {
+                        if (Notes.open(context, note)) close() else item?.let { close(); m.open(it) }
+                    }
                 }
             }
         }
         if (groups.isNotEmpty()) Line(look.ui("tocca per aprire, tieni premuto per cancellare"), Modifier.fillMaxWidth().padding(bottom = 8.dp), accent = true, scale = 0.7f)
+    }
+}
+
+/** Ora e mittente sulla prima riga; il testo sempre sotto, rientrato di due spazi rispetto al mittente. */
+@Composable
+private fun NoteRow(time: String, line: NoteLine, full: Boolean, modifier: Modifier, onLongClick: () -> Unit, onClick: () -> Unit) {
+    val look = LocalLook.current
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val twoSpaces = remember(look, density) { with(density) { measurer.measure("  ", look.style).size.width.toDp() } }
+    val gap = twoSpaces / 2
+    val lines = if (full) Int.MAX_VALUE else 1
+    val head = look.theme.format(line.head)
+    val body = look.theme.format(line.body)
+    val left = look.theme.align == Align.LEFT
+    Box(
+        modifier.fillMaxWidth(),
+        contentAlignment = when (look.theme.align) {
+            Align.LEFT -> Alignment.CenterStart
+            Align.CENTER -> Alignment.Center
+            Align.RIGHT -> Alignment.CenterEnd
+        },
+    ) {
+        val touch = Modifier.combinedClickable(onLongClick = onLongClick, onClick = onClick).padding(vertical = (look.theme.spacing / 2f).dp)
+        if (left) Row(touch) {
+            BasicText(time, Modifier.padding(end = gap), style = look.style)
+            Column {
+                if (head.isNotEmpty()) BasicText(head, style = look.style, maxLines = lines, overflow = TextOverflow.Ellipsis)
+                if (body.isNotEmpty()) BasicText(
+                    body, Modifier.padding(start = if (head.isEmpty()) 0.dp else twoSpaces),
+                    style = look.style, maxLines = lines, overflow = TextOverflow.Ellipsis,
+                )
+            }
+        } else Column(touch, horizontalAlignment = if (look.theme.align == Align.CENTER) Alignment.CenterHorizontally else Alignment.End) {
+            val style = look.style.copy(textAlign = look.textAlign)
+            BasicText("$time $head".trim(), style = style, maxLines = lines, overflow = TextOverflow.Ellipsis)
+            if (body.isNotEmpty()) BasicText(body, style = style, maxLines = lines, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
