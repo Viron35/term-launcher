@@ -76,7 +76,7 @@ fun Settings(m: LauncherModel, close: () -> Unit, show: (Sheet) -> Unit) {
             Row2("testo", t.text) { askColor("testo", t.text) { th, v -> th.copy(text = v) } }
             Row2("sfondo", t.background) { askColor("sfondo", t.background) { th, v -> th.copy(background = v) } }
             Row2("accento", t.accent) { askColor("accento", t.accent) { th, v -> th.copy(accent = v) } }
-            Row2("font", t.font) {
+            Row2("font", if (t.font == "system") "di sistema" else t.font) {
                 val fonts = if (m.userFont == null) FONTS - "file" else FONTS
                 m.theme { it.copy(font = fonts.after(it.font)) }
             }

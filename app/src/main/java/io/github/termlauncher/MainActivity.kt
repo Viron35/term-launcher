@@ -1,9 +1,12 @@
 package io.github.termlauncher
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
+import android.view.ContextThemeWrapper
+import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -24,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 
@@ -74,10 +78,22 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/**
+ * Il font del tema del dispositivo. FontFamily.Default non basta: su Samsung restituisce Roboto,
+ * non il carattere usato dal sistema.
+ */
+private fun systemFont(context: Context): FontFamily {
+    val view = TextView(ContextThemeWrapper(context, android.R.style.Theme_DeviceDefault))
+    view.setTextAppearance(android.R.style.TextAppearance_DeviceDefault)
+    return view.typeface?.let { FontFamily(it) } ?: FontFamily.Default
+}
+
 @Composable
 fun Root(m: LauncherModel, setBars: (Boolean) -> Unit, openNotifications: () -> Unit) {
     val theme = m.config.theme
+    val context = LocalContext.current
     val font = when (theme.font) {
+        "system" -> remember(context) { systemFont(context) }
         "sans-serif" -> FontFamily.SansSerif
         "serif" -> FontFamily.Serif
         "file" -> m.userFont ?: FontFamily.Monospace

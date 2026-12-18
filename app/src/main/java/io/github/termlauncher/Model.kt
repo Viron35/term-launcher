@@ -18,7 +18,7 @@ data class Theme(
     val text: String = "#33FF66",
     val background: String = "#000000",
     val accent: String = "#B6FFC8",
-    /** "monospace", "sans-serif", "serif" oppure "file" per il font caricato dall'utente. */
+    /** Uno di [FONTS]: "system" è il font impostato nel telefono, "file" quello caricato dall'utente. */
     val font: String = "monospace",
     val size: Int = 18,
     val spacing: Int = 8,
@@ -46,7 +46,7 @@ data class Theme(
     }
 }
 
-val FONTS = listOf("monospace", "sans-serif", "serif", "file")
+val FONTS = listOf("monospace", "system", "sans-serif", "serif", "file")
 
 /** I preset cambiano solo i colori: il resto delle scelte dell'utente resta com'è. */
 val PRESETS: List<Pair<String, List<String>>> = listOf(

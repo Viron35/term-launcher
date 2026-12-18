@@ -45,6 +45,11 @@ class ModelTest {
         assertEquals(Theme(size = 40), c.theme)
     }
 
+    @Test fun `font di sistema accettato e font sconosciuto scartato`() {
+        assertEquals("system", Theme(font = "system").sanitized().font)
+        assertEquals("monospace", Theme(font = "boh").sanitized().font)
+    }
+
     @Test fun `i blocchi mancanti vengono ripristinati`() {
         val c = Config(blocks = listOf(Block(BlockType.APPS))).sanitized()
         assertEquals(BlockType.APPS, c.blocks.first().type)
