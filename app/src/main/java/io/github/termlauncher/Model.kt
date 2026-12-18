@@ -1,0 +1,199 @@
+package io.github.termlauncher
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.text.Normalizer
+
+enum class Align { LEFT, CENTER, RIGHT }
+enum class LetterCase { NORMAL, LOWER, UPPER }
+enum class BlockType(val label: String) {
+    TIME("ora"), DATE("data"), BATTERY("batteria"), ALARM("prossima sveglia"),
+    WEATHER("meteo"), SEARCH("ricerca"), APPS("app"), DRAWER("riga tutte le app");
+
+    val isInfo get() = this == TIME || this == DATE || this == BATTERY || this == ALARM
+}
+
+@Serializable
+data class Theme(
+    val text: String = "#33FF66",
+    val background: String = "#000000",
+    val accent: String = "#B6FFC8",
+    /** "monospace", "sans-serif", "serif" oppure "file" per il font caricato dall'utente. */
+    val font: String = "monospace",
+    val size: Int = 18,
+    val spacing: Int = 8,
+    val align: Align = Align.LEFT,
+    val letterCase: LetterCase = LetterCase.LOWER,
+    val prefix: String = "",
+) {
+    fun sanitized(): Theme {
+        val d = Theme()
+        return copy(
+            text = if (isHexColor(text)) text else d.text,
+            background = if (isHexColor(background)) background else d.background,
+            accent = if (isHexColor(accent)) accent else d.accent,
+            font = if (font in FONTS) font else d.font,
+            size = size.coerceIn(10, 40),
+            spacing = spacing.coerceIn(0, 32),
+            prefix = prefix.take(8),
+        )
+    }
+
+    fun format(label: String) = when (letterCase) {
+        LetterCase.NORMAL -> label
+        LetterCase.LOWER -> label.lowercase()
+        LetterCase.UPPER -> label.uppercase()
+    }
+}
+
+val FONTS = listOf("monospace", "sans-serif", "serif", "file")
+
+/** I preset cambiano solo i colori: il resto delle scelte dell'utente resta com'è. */
+val PRESETS: List<Pair<String, List<String>>> = listOf(
+    "verde" to listOf("#33FF66", "#000000", "#B6FFC8"),
+    "ambra" to listOf("#FFB000", "#0A0600", "#FFD980"),
+    "bianco" to listOf("#E6E6E6", "#000000", "#FFFFFF"),
+    "solarized" to listOf("#93A1A1", "#002B36", "#2AA198"),
+    "dracula" to listOf("#F8F8F2", "#282A36", "#BD93F9"),
+    "gruvbox" to listOf("#EBDBB2", "#282828", "#FABD2F"),
+    "carta" to listOf("#222222", "#F5F1E6", "#A0410D"),
+)
+
+fun isHexColor(s: String) = Regex("#[0-9a-fA-F]{6}").matches(s)
+
+@Serializable
+data class Block(val type: BlockType, val on: Boolean = true)
+
+/** Una riga della home: un'app (app != null) oppure una cartella (folder != null). */
+@Serializable
+data class HomeEntry(
+    val app: String? = null,
+    val folder: String? = null,
+    val apps: List<String> = emptyList(),
+    val open: Boolean = true,
+)
+
+@Serializable
+data class City(val name: String, val lat: Double, val lon: Double)
+
+val DEFAULT_BLOCKS = listOf(
+    Block(BlockType.TIME), Block(BlockType.DATE),
+    Block(BlockType.BATTERY, false), Block(BlockType.ALARM, false),
+    Block(BlockType.WEATHER), Block(BlockType.SEARCH), Block(BlockType.APPS), Block(BlockType.DRAWER),
+)
+
+const val GOOGLE = "https://www.google.com/search?q=%s"
+val ENGINES = listOf(
+    "google" to GOOGLE,
+    "duckduckgo" to "https://duckduckgo.com/?q=%s",
+    "startpage" to "https://www.startpage.com/sp/search?query=%s",
+)
+
+@Serializable
+data class Config(
+    val theme: Theme = Theme(),
+    val blocks: List<Block> = DEFAULT_BLOCKS,
+    val bottom: Boolean = false,
+    val home: List<HomeEntry> = emptyList(),
+    val hidden: Set<String> = emptySet(),
+    val names: Map<String, String> = emptyMap(),
+    val searchUrl: String = GOOGLE,
+    val city: City? = null,
+    val autoLocation: Boolean = false,
+    val weatherApp: String? = null,
+) {
+    fun sanitized(): Config {
+        val known = blocks.distinctBy { it.type }
+        return copy(
+            theme = theme.sanitized(),
+            blocks = known + DEFAULT_BLOCKS.filter { d -> known.none { it.type == d.type } },
+            home = home.filter { (it.app == null) != (it.folder == null) },
+            searchUrl = if (isSearchUrl(searchUrl)) searchUrl else GOOGLE,
+        )
+    }
+
+    fun moveBlock(type: BlockType, delta: Int) = copy(blocks = blocks.moved(blocks.indexOfFirst { it.type == type }, delta))
+
+    fun toggleBlock(type: BlockType) = copy(blocks = blocks.map { if (it.type == type) it.copy(on = !it.on) else it })
+
+    fun isOnHome(key: String) = home.any { it.app == key || key in it.apps }
+
+    fun removeFromHome(key: String) = copy(
+        home = home.filter { it.app != key }.map { if (key in it.apps) it.copy(apps = it.apps - key) else it },
+    )
+
+    /** Mette l'app nella home, o nella cartella indicata, togliendola da dov'era. */
+    fun place(key: String, folder: String?): Config {
+        val c = removeFromHome(key)
+        if (folder == null) return c.copy(home = c.home + HomeEntry(app = key))
+        return if (c.home.any { it.folder == folder }) {
+            c.copy(home = c.home.map { if (it.folder == folder) it.copy(apps = it.apps + key) else it })
+        } else {
+            c.copy(home = c.home + HomeEntry(folder = folder, apps = listOf(key)))
+        }
+    }
+
+    /** Sposta un'app all'interno del suo livello (home o cartella). */
+    fun moveApp(key: String, delta: Int): Config {
+        val i = home.indexOfFirst { it.app == key }
+        if (i >= 0) return copy(home = home.moved(i, delta))
+        return copy(home = home.map { if (key in it.apps) it.copy(apps = it.apps.moved(it.apps.indexOf(key), delta)) else it })
+    }
+
+    fun moveFolder(name: String, delta: Int) = copy(home = home.moved(home.indexOfFirst { it.folder == name }, delta))
+
+    fun toggleFolder(name: String) = copy(home = home.map { if (it.folder == name) it.copy(open = !it.open) else it })
+
+    fun renameFolder(old: String, new: String): Config =
+        if (new.isBlank() || home.any { it.folder == new }) this
+        else copy(home = home.map { if (it.folder == old) it.copy(folder = new) else it })
+
+    /** Elimina la cartella; le sue app restano nella home, al suo posto. */
+    fun dissolveFolder(name: String) = copy(
+        home = home.flatMap { e -> if (e.folder == name) e.apps.map { HomeEntry(app = it) } else listOf(e) },
+    )
+}
+
+fun isSearchUrl(s: String) = (s.startsWith("https://") || s.startsWith("http://")) && "%s" in s
+
+fun <T> List<T>.moved(index: Int, delta: Int): List<T> {
+    val to = index + delta
+    if (index !in indices || to !in indices) return this
+    return toMutableList().apply { add(to, removeAt(index)) }
+}
+
+/** File esportato: il solo tema (condivisibile) o tutta la configurazione. */
+@Serializable
+data class ExportFile(val version: Int = 1, val theme: Theme? = null, val config: Config? = null)
+
+val json = Json { ignoreUnknownKeys = true; coerceInputValues = true; prettyPrint = true; encodeDefaults = true }
+
+fun decodeConfig(text: String?): Config =
+    text?.let { runCatching { json.decodeFromString<Config>(it).sanitized() }.getOrNull() } ?: Config()
+
+/** Restituisce la configurazione aggiornata, o null se il file non è valido. */
+fun importInto(current: Config, text: String): Config? {
+    val f = runCatching { json.decodeFromString<ExportFile>(text) }.getOrNull() ?: return null
+    return (f.config ?: f.theme?.let { current.copy(theme = it) })?.sanitized()
+}
+
+fun normalize(s: String): String =
+    Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "").lowercase().trim()
+
+/** Prima i nomi che iniziano con la ricerca, poi le parole interne, poi il resto. */
+fun <T> search(items: List<T>, query: String, label: (T) -> String): List<T> {
+    val q = normalize(query)
+    if (q.isEmpty()) return items
+    return items.mapNotNull { item ->
+        val n = normalize(label(item))
+        val rank = when {
+            n.startsWith(q) -> 0
+            n.split(' ', '-', '_', '.').any { it.startsWith(q) } -> 1
+            q in n -> 2
+            else -> return@mapNotNull null
+        }
+        rank to item
+    }.sortedBy { it.first }.map { it.second }
+}
+
+fun indexLetter(label: String): Char = normalize(label).firstOrNull()?.uppercaseChar()?.takeIf { it in 'A'..'Z' } ?: '#'
