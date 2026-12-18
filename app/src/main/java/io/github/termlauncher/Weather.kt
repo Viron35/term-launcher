@@ -14,7 +14,7 @@ data class Weather(
     val place: String, val temp: Int, val code: Int, val max: Int, val min: Int, val rain: Int?,
     val at: Long, val lat: Double, val lon: Double,
 ) {
-    fun line() = "$place $temp° ${describe(code)} ↑$max ↓$min" + (rain?.let { " pioggia $it%" } ?: "")
+    fun line() = "$place $temp° ${describe(code)} ↑$max ↓$min" + (rain?.let { " pioggia\u00A0$it%" } ?: "")
 }
 
 @Serializable

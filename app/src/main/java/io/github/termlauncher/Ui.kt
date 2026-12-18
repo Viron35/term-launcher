@@ -30,11 +30,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -83,6 +87,17 @@ fun AppLine(a: AppItem, modifier: Modifier = Modifier, onLongClick: () -> Unit, 
     Line(t.prefix + t.format(a.label), modifier.fillMaxWidth(), onLongClick = onLongClick, onClick = onClick)
 }
 
+/** Mostra "> " davanti al testo digitato, senza farlo entrare nel valore. */
+private val PromptPrefix = VisualTransformation { text ->
+    TransformedText(
+        AnnotatedString("> ") + text,
+        object : OffsetMapping {
+            override fun originalToTransformed(offset: Int) = offset + 2
+            override fun transformedToOriginal(offset: Int) = (offset - 2).coerceAtLeast(0)
+        },
+    )
+}
+
 @Composable
 fun InputLine(
     value: String, onValue: (String) -> Unit, hint: String, modifier: Modifier = Modifier,
@@ -93,6 +108,7 @@ fun InputLine(
         value, onValue, modifier.fillMaxWidth().padding(vertical = (look.theme.spacing / 2f).dp),
         textStyle = look.style.copy(textAlign = look.textAlign),
         singleLine = true,
+        visualTransformation = if (value.isEmpty()) VisualTransformation.None else PromptPrefix,
         cursorBrush = SolidColor(look.accent),
         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = action),
         keyboardActions = KeyboardActions(onAny = { onDone() }),

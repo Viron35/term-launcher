@@ -62,7 +62,7 @@ class ModelTest {
     @Test fun `meteo in una riga`() {
         val body = """{"current":{"time":"x","temperature_2m":13.6,"weather_code":3},
             "daily":{"temperature_2m_max":[16.2],"temperature_2m_min":[8.9],"precipitation_probability_max":[40]}}"""
-        assertEquals("Roma 14° coperto ↑16 ↓9 pioggia 40%", parseForecast(body, City("Roma", 41.9, 12.5), 0).line())
+        assertEquals("Roma 14° coperto ↑16 ↓9 pioggia\u00A040%", parseForecast(body, City("Roma", 41.9, 12.5), 0).line())
         assertEquals(emptyList<GeoResult>(), parseCities("""{"generationtime_ms":0.5}"""))
     }
 }
