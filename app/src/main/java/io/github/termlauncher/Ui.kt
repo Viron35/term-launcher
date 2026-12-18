@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -23,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -82,10 +84,25 @@ fun Line(
     )
 }
 
+/** Riga larga quanto lo schermo in cui si tocca solo il testo, non lo spazio vuoto accanto. */
+@Composable
+fun TextLine(
+    text: String, modifier: Modifier = Modifier, accent: Boolean = false, onLongClick: (() -> Unit)? = null, onClick: () -> Unit,
+) {
+    val alignment = when (LocalLook.current.theme.align) {
+        Align.LEFT -> Alignment.CenterStart
+        Align.CENTER -> Alignment.Center
+        Align.RIGHT -> Alignment.CenterEnd
+    }
+    Box(modifier.fillMaxWidth(), contentAlignment = alignment) {
+        Line(text, accent = accent, onLongClick = onLongClick, onClick = onClick)
+    }
+}
+
 @Composable
 fun AppLine(a: AppItem, modifier: Modifier = Modifier, onLongClick: () -> Unit, onClick: () -> Unit) {
     val t = LocalLook.current.theme
-    Line(t.prefix + t.format(a.label), modifier.fillMaxWidth(), onLongClick = onLongClick, onClick = onClick)
+    TextLine(t.prefix + t.format(a.label), modifier, onLongClick = onLongClick, onClick = onClick)
 }
 
 /** Mostra "> " davanti al testo digitato, senza farlo entrare nel valore. */

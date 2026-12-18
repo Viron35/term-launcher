@@ -112,13 +112,13 @@ fun Home(
                             search(m.visible, query) { it.label }.take(8).forEach { a ->
                                 key(a.key) { AppLine(a, onLongClick = { show(Sheet.App(a.key)) }) { launch(a) } }
                             }
-                            Line("web: ${query.trim()}", Modifier.fillMaxWidth(), accent = true, onClick = go)
+                            TextLine("web: ${query.trim()}", accent = true, onClick = go)
                         }
                     }
                     BlockType.APPS -> Column { Gap(); HomeApps(m, show, launch) }
                     BlockType.DRAWER -> Column {
                         Gap()
-                        Line("ls ~/apps", Modifier.fillMaxWidth(), accent = true) { openDrawer() }
+                        TextLine("ls ~/apps", accent = true) { openDrawer() }
                     }
                     else -> FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = arrangement) { g.forEach { InfoItem(m, it) } }
                 }
@@ -138,8 +138,8 @@ private fun HomeApps(m: LauncherModel, show: (Sheet) -> Unit, launch: (AppItem) 
     }
     for (e in m.config.home) {
         if (e.folder != null) key("~" + e.folder) {
-            Line(
-                "~/" + LocalLook.current.theme.format(e.folder) + if (e.open) "" else " +", Modifier.fillMaxWidth(), accent = true,
+            TextLine(
+                "~/" + LocalLook.current.theme.format(e.folder) + if (e.open) "" else " +", accent = true,
                 onLongClick = { show(Sheet.Folder(e.folder)) },
             ) { m.update { it.toggleFolder(e.folder) } }
             val indent = Modifier.padding(start = if (align == Align.LEFT) 20.dp else 0.dp, end = if (align == Align.RIGHT) 20.dp else 0.dp)
@@ -166,7 +166,7 @@ private fun WeatherLine(m: LauncherModel, show: (Sheet) -> Unit) {
         m.weatherFailed -> "meteo: non disponibile"
         else -> "meteo: ..."
     }
-    Line(text, Modifier.fillMaxWidth(), onLongClick = { show(Sheet.PickCity) }) {
+    TextLine(text, onLongClick = { show(Sheet.PickCity) }) {
         val app = c.weatherApp?.let { m.byKey[it] }
         when {
             !configured -> show(Sheet.PickCity)
@@ -246,7 +246,7 @@ fun Drawer(m: LauncherModel, close: () -> Unit, openSettings: () -> Unit, show: 
             canUp = { false }, canDown = { !list.canScrollBackward }, onUp = {}, onDown = close,
         ),
     ) {
-        Line("./impostazioni", Modifier.fillMaxWidth(), accent = true, onClick = openSettings)
+        TextLine("./impostazioni", accent = true, onClick = openSettings)
         InputLine(query, { query = it }, "> filtra_", action = androidx.compose.ui.text.input.ImeAction.Go) {
             if (query.isNotBlank()) shown.firstOrNull()?.let(launch)
         }
