@@ -36,6 +36,8 @@ private class Ask(val title: String, val initial: String, val swatches: Boolean 
 
 private fun <T> List<T>.after(x: T) = this[(indexOf(x) + 1) % size]
 
+private fun yes(on: Boolean) = if (on) "sì" else "no"
+
 private val PREFIXES = listOf("", "> ", "$ ", "./", "- ")
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -59,7 +61,7 @@ fun Settings(m: LauncherModel, close: () -> Unit, requestDefault: () -> Unit, sh
     }
 
     Column(Modifier.fillMaxSize().padding(top = 12.dp)) {
-        Line(look.back, Modifier.fillMaxWidth(), accent = true, align = TextAlign.Start, onClick = close)
+        Line(look.backTo("impostazioni"), Modifier.fillMaxWidth(), accent = true, align = TextAlign.Start, onClick = close)
         Column(Modifier.fillMaxWidth().padding(vertical = 8.dp).frame(look, 14.dp).padding(10.dp)) {
             Line(look.folder("Anteprima"), Modifier.fillMaxWidth(), accent = true)
             Line(t.prefix + t.format("Fotocamera"), Modifier.fillMaxWidth())
@@ -124,6 +126,22 @@ fun Settings(m: LauncherModel, close: () -> Unit, requestDefault: () -> Unit, sh
                 }
             }
             Row2("contenuto", if (c.bottom) "in basso" else "in alto") { m.update { it.copy(bottom = !it.bottom) } }
+
+            Row2("doppio tocco blocca lo schermo", yes(c.doubleTapLock)) {
+                m.update { it.copy(doubleTapLock = !it.doubleTapLock) }
+                if (!c.doubleTapLock && !LockService.enabled) show(Sheet.LockAccess)
+            }
+            Row2("sfondo del blocco come il tema", yes(c.lockWallpaper)) {
+                if (c.lockWallpaper) m.update { it.copy(lockWallpaper = false) } else show(Sheet.LockWallpaper)
+            }
+
+            Head("notifiche")
+            Row2("accesso alle notifiche", if (m.noteAccess) "sì" else "no, imposta") { show(Sheet.NoteAccess) }
+            val needAccess = { on: Boolean -> if (on && !m.noteAccess) show(Sheet.NoteAccess) }
+            Row2("numero accanto alle app", yes(c.notifCount)) { m.update { it.copy(notifCount = !it.notifCount) }; needAccess(!c.notifCount) }
+            Row2("in cima a tutte le app", yes(c.notifSection)) { m.update { it.copy(notifSection = !it.notifSection) }; needAccess(!c.notifSection) }
+            Row2("swipe a destra nella home", yes(c.notifPanel)) { m.update { it.copy(notifPanel = !it.notifPanel) }; needAccess(!c.notifPanel) }
+            Row2("testo delle notifiche", if (c.notifFull) "completo" else "una riga") { m.update { it.copy(notifFull = !it.notifFull) } }
 
             Head("meteo")
             Row2("città", c.city?.name ?: "da scegliere") { show(Sheet.PickCity) }

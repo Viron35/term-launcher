@@ -1,0 +1,172 @@
+package io.github.termlauncher
+
+import android.app.ActivityOptions
+import android.app.Notification
+import android.app.PendingIntent
+import android.content.Context
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.UserHandle
+import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
+import android.text.format.DateFormat
+import android.text.format.DateUtils
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.core.app.NotificationCompat
+import java.util.Date
+
+/** Un messaggio dentro una notifica. [mine] indica le risposte scritte dall'utente. */
+data class NoteLine(val time: Long, val who: String, val text: String, val mine: Boolean = false) {
+    fun show() = listOf(who, text).filter { it.isNotBlank() }.joinToString(": ").replace(Regex("\\s+"), " ").trim()
+}
+
+/** Quanti messaggi nuovi porta una notifica: le proprie risposte non contano. */
+fun noteCount(lines: List<NoteLine>) = lines.count { !it.mine }.coerceAtLeast(1)
+
+/** Raggruppa mettendo per primo il gruppo con l'elemento più recente. */
+fun <T, G> groupRecent(items: List<T>, group: (T) -> G, time: (T) -> Long): List<Pair<G, List<T>>> =
+    items.groupBy(group).map { it.key to it.value.sortedBy(time) }.sortedByDescending { time(it.second.last()) }
+
+class Note(
+    val key: String, val app: Pair<String, UserHandle>, val lines: List<NoteLine>,
+    val intent: PendingIntent?, val autoCancel: Boolean,
+) {
+    val count = noteCount(lines)
+    val time = lines.maxOf { it.time }
+}
+
+/** Notifiche presenti in questo momento. Restano solo in memoria: non vengono salvate né inviate. */
+object Notes {
+    var items by mutableStateOf<List<Note>>(emptyList())
+        internal set
+    internal var service: NoteService? = null
+
+    fun dismiss(n: Note) { runCatching { service?.cancelNotification(n.key) } }
+    fun dismissAll() { runCatching { service?.cancelAllNotifications() } }
+
+    fun open(context: Context, n: Note): Boolean {
+        val intent = n.intent ?: return false
+        val options = if (Build.VERSION.SDK_INT < 34) null else {
+            @Suppress("DEPRECATION")
+            ActivityOptions.makeBasic()
+                .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED).toBundle()
+        }
+        return runCatching { intent.send(context, 0, null, null, null, null, options) }
+            .onSuccess { if (n.autoCancel) dismiss(n) }.isSuccess
+    }
+}
+
+class NoteService : NotificationListenerService() {
+    private val thread = HandlerThread("notes").apply { start() }
+    private val handler = Handler(thread.looper)
+    private val refresh = Runnable {
+        if (Notes.service === this) Notes.items = runCatching { read(activeNotifications.orEmpty().toList()) }.getOrDefault(emptyList())
+    }
+
+    override fun onListenerConnected() { Notes.service = this; schedule() }
+    override fun onListenerDisconnected() { if (Notes.service === this) { Notes.service = null; Notes.items = emptyList() } }
+    override fun onNotificationPosted(sbn: StatusBarNotification?) = schedule()
+    override fun onNotificationRemoved(sbn: StatusBarNotification?) = schedule()
+    override fun onDestroy() { onListenerDisconnected(); thread.quitSafely(); super.onDestroy() }
+
+    /** Le notifiche arrivano spesso a raffica: si rilegge una volta sola. */
+    private fun schedule() { handler.removeCallbacks(refresh); handler.postDelayed(refresh, 150) }
+
+    private fun read(all: List<StatusBarNotification>): List<Note> {
+        val ranking = currentRanking
+        val children = all.filter { !it.isSummary }.map { it.groupKey }.toSet()
+        return all.filter { s ->
+            val r = Ranking()
+            s.packageName != packageName && !s.isOngoing && s.notification.category != Notification.CATEGORY_TRANSPORT &&
+                !(s.isSummary && s.groupKey in children) && !(ranking.getRanking(s.key, r) && r.isAmbient)
+        }.mapNotNull { s -> runCatching { note(s) }.getOrNull() }
+    }
+
+    private val StatusBarNotification.isSummary get() = notification.flags and Notification.FLAG_GROUP_SUMMARY != 0
+
+    private fun note(s: StatusBarNotification): Note? {
+        val lines = lines(s.notification, s.postTime).filter { it.show().isNotEmpty() }
+        if (lines.isEmpty()) return null
+        return Note(s.key, s.packageName to s.user, lines, s.notification.contentIntent, s.notification.flags and Notification.FLAG_AUTO_CANCEL != 0)
+    }
+
+    private fun lines(n: Notification, posted: Long): List<NoteLine> {
+        NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n)?.let { style ->
+            val group = style.conversationTitle?.toString()?.takeIf { style.isGroupConversation }
+            if (style.messages.isNotEmpty()) return style.messages.map { m ->
+                val person = m.person
+                val mine = person == null || (person.key != null && person.key == style.user.key)
+                val who = if (mine) "tu" else person?.name?.toString().orEmpty()
+                NoteLine(m.timestamp, if (group != null) "$group, $who" else who, m.text.clean(), mine)
+            }
+        }
+        val e = n.extras
+        val title = e.getCharSequence(Notification.EXTRA_TITLE).clean()
+        val inbox = e.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+        if (!inbox.isNullOrEmpty()) return inbox.map { NoteLine(posted, title, it.clean()) }
+        val text = e.getCharSequence(Notification.EXTRA_BIG_TEXT).clean().ifEmpty { e.getCharSequence(Notification.EXTRA_TEXT).clean() }
+        return listOf(NoteLine(posted, title, text))
+    }
+
+    private fun CharSequence?.clean() = this?.toString()?.take(1000).orEmpty()
+}
+
+@Composable
+fun NotesScreen(m: LauncherModel, close: () -> Unit, show: (Sheet) -> Unit) {
+    val look = LocalLook.current
+    val context = LocalContext.current
+    val list = rememberLazyListState()
+    val groups = groupRecent(Notes.items, { it.app }, { it.time })
+    Column(Modifier.fillMaxSize().padding(top = 12.dp).edgeSwipe({ false }, { false }, {}, {}, onLeft = close)) {
+        Row(Modifier.fillMaxWidth()) {
+            Line(look.backTo("notifiche"), Modifier.weight(1f), accent = true, align = TextAlign.Start, onClick = close)
+            if (groups.isNotEmpty()) Line(look.ui("cancella tutte"), accent = true, align = TextAlign.End) { Notes.dismissAll() }
+        }
+        if (!m.noteAccess) Line(look.ui("serve l'accesso alle notifiche: tocca qui"), Modifier.fillMaxWidth()) { show(Sheet.NoteAccess) }
+        else if (groups.isEmpty()) Line(look.ui("nessuna notifica"), Modifier.fillMaxWidth())
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp), list) {
+            for ((app, notes) in groups) {
+                val item = m.apps.firstOrNull { it.component.packageName == app.first && it.user == app.second }
+                val rows = notes.flatMap { n -> n.lines.map { n to it } }.sortedBy { it.second.time }
+                item(key = "$app") {
+                    TextLine(look.theme.format(item?.label ?: app.first) + " [${notes.sumOf { it.count }}]:", Modifier.padding(top = 8.dp), accent = true) {
+                        item?.let { close(); m.open(it) }
+                    }
+                }
+                items(rows) { (note, line) ->
+                    val indent = when (look.theme.align) {
+                        Align.LEFT -> Modifier.padding(start = 20.dp)
+                        Align.CENTER -> Modifier
+                        Align.RIGHT -> Modifier.padding(end = 20.dp)
+                    }
+                    TextLine(
+                        timeText(context, line.time) + " " + look.theme.format(line.show()), indent,
+                        maxLines = if (m.config.notifFull) Int.MAX_VALUE else 1, onLongClick = { Notes.dismiss(note) },
+                    ) { if (Notes.open(context, note)) close() else item?.let { close(); m.open(it) } }
+                }
+            }
+        }
+        if (groups.isNotEmpty()) Line(look.ui("tocca per aprire, tieni premuto per cancellare"), Modifier.fillMaxWidth().padding(bottom = 8.dp), accent = true, scale = 0.7f)
+    }
+}
+
+private fun timeText(context: Context, time: Long): String {
+    val hour = DateFormat.getTimeFormat(context).format(Date(time))
+    return if (DateUtils.isToday(time)) hour else dateText("EEE", Date(time)) + " " + hour
+}

@@ -37,7 +37,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 
-enum class Screen { HOME, DRAWER, SETTINGS }
+enum class Screen { HOME, DRAWER, SETTINGS, NOTES }
 
 /** Finestra aperta sopra la schermata corrente. */
 sealed interface Sheet {
@@ -48,6 +48,9 @@ sealed interface Sheet {
     data class Folder(val name: String) : Sheet
     data class RenameFolder(val name: String) : Sheet
     data object PickCity : Sheet
+    data object LockAccess : Sheet
+    data object NoteAccess : Sheet
+    data object LockWallpaper : Sheet
     data object PickWeatherApp : Sheet
 }
 
@@ -86,6 +89,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        model.checkNoteAccess()
         model.checkDefault()
         model.refreshWeather()
     }
@@ -144,7 +148,8 @@ fun Root(m: LauncherModel, setBars: (Boolean) -> Unit, openNotifications: () -> 
     CompositionLocalProvider(LocalLook provides look) {
         Box(Modifier.fillMaxSize().background(look.background).safeDrawingPadding().padding(horizontal = 20.dp)) {
             when (screen) {
-                Screen.HOME -> Home(m, { screen = Screen.DRAWER }, { screen = Screen.SETTINGS }, openNotifications) { sheet = it }
+                Screen.HOME -> Home(m, { screen = Screen.DRAWER }, { screen = Screen.SETTINGS }, openNotifications, { screen = Screen.NOTES }) { sheet = it }
+                Screen.NOTES -> NotesScreen(m, { screen = Screen.HOME }) { sheet = it }
                 Screen.DRAWER -> Drawer(m, { screen = Screen.HOME }, { screen = Screen.SETTINGS }) { sheet = it }
                 Screen.SETTINGS -> Settings(m, { screen = Screen.HOME }, requestDefault) { sheet = it }
             }

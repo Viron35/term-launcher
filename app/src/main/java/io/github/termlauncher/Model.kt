@@ -128,6 +128,14 @@ data class Config(
     val weatherApp: String? = null,
     /** Gli stili già usati, con le modifiche dell'utente. */
     val themes: Map<String, Theme> = emptyMap(),
+    val doubleTapLock: Boolean = false,
+    /** Copia il colore di sfondo del tema sulla schermata di blocco. */
+    val lockWallpaper: Boolean = false,
+    val notifCount: Boolean = false,
+    val notifSection: Boolean = false,
+    val notifPanel: Boolean = false,
+    /** Testo completo delle notifiche, oppure una riga sola. */
+    val notifFull: Boolean = true,
 ) {
     fun sanitized(): Config {
         val known = blocks.distinctBy { it.type }

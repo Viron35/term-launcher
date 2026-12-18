@@ -47,6 +47,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -78,7 +79,7 @@ class Look(val theme: Theme, font: FontFamily) {
     val filter = pick("> filtra_", "Filtra")
     val allApps = pick("ls ~/apps", "Tutte le app")
     val settings = pick("./impostazioni", "Impostazioni")
-    val back = pick("< impostazioni", "‹ Impostazioni")
+    fun backTo(s: String) = if (plain) "‹ " + ui(s) else "< $s"
     val ok = pick("[ ok ]", "OK")
     val emptyHome = pick("# scorri verso l'alto e tieni premuta un'app per metterla qui", "Scorri verso l'alto e tieni premuta un'app per metterla qui")
     fun web(q: String) = if (plain) theme.format("Cerca sul web: ") + q else "web: $q"
@@ -104,6 +105,7 @@ fun Line(
     accent: Boolean = false,
     align: TextAlign = LocalLook.current.textAlign,
     scale: Float = 1f,
+    maxLines: Int = Int.MAX_VALUE,
     onLongClick: (() -> Unit)? = null,
     onClick: (() -> Unit)? = null,
 ) {
@@ -114,13 +116,16 @@ fun Line(
             .then(if (onClick != null) Modifier.combinedClickable(onLongClick = onLongClick, onClick = onClick) else Modifier)
             .padding(vertical = (look.theme.spacing / 2f).dp),
         style = look.style.copy(color = if (accent) look.accent else look.text, textAlign = align, fontSize = look.style.fontSize * scale),
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
     )
 }
 
 /** Riga larga quanto lo schermo in cui si tocca solo il testo, non lo spazio vuoto accanto. */
 @Composable
 fun TextLine(
-    text: String, modifier: Modifier = Modifier, accent: Boolean = false, onLongClick: (() -> Unit)? = null, onClick: () -> Unit,
+    text: String, modifier: Modifier = Modifier, accent: Boolean = false, maxLines: Int = Int.MAX_VALUE,
+    onLongClick: (() -> Unit)? = null, onClick: () -> Unit,
 ) {
     val alignment = when (LocalLook.current.theme.align) {
         Align.LEFT -> Alignment.CenterStart
@@ -128,14 +133,16 @@ fun TextLine(
         Align.RIGHT -> Alignment.CenterEnd
     }
     Box(modifier.fillMaxWidth(), contentAlignment = alignment) {
-        Line(text, accent = accent, onLongClick = onLongClick, onClick = onClick)
+        Line(text, accent = accent, maxLines = maxLines, onLongClick = onLongClick, onClick = onClick)
     }
 }
 
+fun badge(count: Int) = if (count > 0) " [$count]" else ""
+
 @Composable
-fun AppLine(a: AppItem, modifier: Modifier = Modifier, onLongClick: () -> Unit, onClick: () -> Unit) {
+fun AppLine(a: AppItem, modifier: Modifier = Modifier, count: Int = 0, onLongClick: () -> Unit, onClick: () -> Unit) {
     val t = LocalLook.current.theme
-    TextLine(t.prefix + t.format(a.label), modifier, onLongClick = onLongClick, onClick = onClick)
+    TextLine(t.prefix + t.format(a.label) + badge(count), modifier, onLongClick = onLongClick, onClick = onClick)
 }
 
 /** Mostra "> " davanti al testo digitato, senza farlo entrare nel valore. */
@@ -216,7 +223,10 @@ fun Prompt(title: String, initial: String, onDismiss: () -> Unit, extra: @Compos
 @Composable
 fun Modifier.edgeSwipe(
     canUp: () -> Boolean, canDown: () -> Boolean, onUp: () -> Unit, onDown: () -> Unit, ignoreRight: Dp = 0.dp,
+    onRight: () -> Unit = {}, onLeft: () -> Unit = {},
 ): Modifier {
+    val right by rememberUpdatedState(onRight)
+    val left by rememberUpdatedState(onLeft)
     val up by rememberUpdatedState(onUp)
     val down by rememberUpdatedState(onDown)
     val mayUp by rememberUpdatedState(canUp)
@@ -234,6 +244,10 @@ fun Modifier.edgeSwipe(
                 val d = c.position - first.position
                 if (abs(d.y) > limit && abs(d.y) > 2 * abs(d.x)) {
                     if (d.y < 0 && upOk) up() else if (d.y > 0 && downOk) down()
+                    break
+                }
+                if (abs(d.x) > limit && abs(d.x) > 2 * abs(d.y)) {
+                    if (d.x > 0) right() else left()
                     break
                 }
             }

@@ -66,6 +66,25 @@ class ModelTest {
         assertEquals(Theme(size = 16), decodeConfig("""{"theme":{"size":16}}""").theme)
     }
 
+    @Test fun `righe e conteggi delle notifiche`() {
+        val lines = listOf(NoteLine(1, "giulio", "ciao\n  come va"), NoteLine(2, "tu", "bene", mine = true), NoteLine(3, "", "solo testo"))
+        assertEquals(listOf("giulio: ciao come va", "tu: bene", "solo testo"), lines.map { it.show() })
+        assertEquals(2, noteCount(lines))
+        assertEquals(1, noteCount(lines.filter { it.mine }))
+        assertEquals(" [2]", badge(2))
+        assertEquals("", badge(0))
+    }
+
+    @Test fun `gruppi di notifiche dal più recente`() {
+        val items = listOf("mail" to 5L, "chat" to 9L, "mail" to 1L, "chat" to 2L)
+        assertEquals(listOf("chat" to listOf(2L, 9L), "mail" to listOf(1L, 5L)), groupRecent(items, { it.first }, { it.second }).map { g -> g.first to g.second.map { it.second } })
+    }
+
+    @Test fun `le nuove opzioni sono spente per chi aggiorna`() {
+        val c = decodeConfig("{}")
+        assertEquals(listOf(false, false, false, false, false), listOf(c.doubleTapLock, c.lockWallpaper, c.notifCount, c.notifSection, c.notifPanel))
+    }
+
     @Test fun `i blocchi mancanti vengono ripristinati`() {
         val c = Config(blocks = listOf(Block(BlockType.APPS))).sanitized()
         assertEquals(BlockType.APPS, c.blocks.first().type)

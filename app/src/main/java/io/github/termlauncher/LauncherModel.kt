@@ -2,11 +2,14 @@ package io.github.termlauncher
 
 import android.Manifest
 import android.app.Application
+import android.app.WallpaperManager
 import android.app.role.RoleManager
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Color as AndroidColor
 import android.graphics.Typeface
 import android.location.Location
 import android.location.LocationManager
@@ -14,17 +17,20 @@ import android.net.Uri
 import android.os.Build
 import android.os.UserHandle
 import android.os.UserManager
+import android.service.notification.NotificationListenerService
 import android.widget.Toast
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -103,8 +109,54 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
     override fun onCleared() = launcherApps.unregisterCallback(callback)
 
     fun update(change: (Config) -> Config) {
-        config = change(config)
+        val old = config
+        config = change(old)
+        if (config.lockWallpaper && (!old.lockWallpaper || old.theme.background != config.theme.background)) setLockWallpaper()
         prefs.edit().putString("config", json.encodeToString(Config.serializer(), config)).apply()
+    }
+
+    private var wallpaperJob: Job? = null
+
+    private fun setLockWallpaper() {
+        wallpaperJob?.cancel()
+        wallpaperJob = viewModelScope.launch {
+            delay(600) // provando più colori di fila si applica solo l'ultimo
+            val color = AndroidColor.parseColor(config.theme.background)
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    val screen = app.resources.displayMetrics
+                    val image = Bitmap.createBitmap(screen.widthPixels, screen.heightPixels, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }
+                    WallpaperManager.getInstance(app).setBitmap(image, null, false, WallpaperManager.FLAG_LOCK) != 0
+                }.getOrDefault(false)
+            }
+            if (!ok) toast("sfondo della schermata di blocco non modificato")
+        }
+    }
+
+    // --- notifiche
+
+    var noteAccess by mutableStateOf(false)
+        private set
+
+    private val counts by derivedStateOf { Notes.items.groupBy { it.app }.mapValues { e -> e.value.sumOf { it.count } } }
+
+    fun count(a: AppItem) = counts[a.component.packageName to a.user] ?: 0
+
+    /** Numero da mostrare accanto al nome, 0 se l'opzione è spenta. */
+    fun badge(a: AppItem) = if (config.notifCount) count(a) else 0
+
+    /** App con notifiche, dalla più recente. */
+    val noted by derivedStateOf {
+        groupRecent(Notes.items, { it.app }, { it.time }).flatMap { (app, _) ->
+            visible.filter { it.component.packageName == app.first && it.user == app.second }
+        }
+    }
+
+    fun checkNoteAccess() {
+        noteAccess = app.packageName in NotificationManagerCompat.getEnabledListenerPackages(app)
+        if (noteAccess && Notes.service == null) {
+            runCatching { NotificationListenerService.requestRebind(ComponentName(app, NoteService::class.java)) }
+        }
     }
 
     fun theme(change: (Theme) -> Theme) = update { it.copy(theme = change(it.theme)) }
@@ -213,7 +265,8 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
     fun import(uri: Uri) {
         val text = runCatching { app.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() } }.getOrNull()
         val new = text?.let { importInto(config, it) } ?: return toast("file non valido")
-        update { new }
+        // Un file importato non deve cambiare da solo lo sfondo del telefono.
+        update { new.copy(lockWallpaper = it.lockWallpaper) }
         weather = null
         refreshWeather(force = true)
         toast("importato")

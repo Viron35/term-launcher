@@ -10,7 +10,9 @@ import android.os.BatteryManager
 import android.os.SystemClock
 import android.provider.AlarmClock
 import android.text.format.DateFormat
+import androidx.activity.BackEventCompat
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -62,7 +64,8 @@ import java.util.Locale
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Home(
-    m: LauncherModel, openDrawer: () -> Unit, openSettings: () -> Unit, openNotifications: () -> Unit, show: (Sheet) -> Unit,
+    m: LauncherModel, openDrawer: () -> Unit, openSettings: () -> Unit, openNotifications: () -> Unit, openNotes: () -> Unit,
+    show: (Sheet) -> Unit,
 ) {
     val look = LocalLook.current
     val c = m.config
@@ -75,7 +78,13 @@ fun Home(
     var searchSession by remember { mutableIntStateOf(0) }
     val reset = { focus.clearFocus(); keyboard?.hide(); if (query.isNotEmpty()) searchSession++; query = "" }
     val launch = { a: AppItem -> reset(); m.open(a) }
-    BackHandler { reset() }
+    // Uno swipe che parte dal bordo sinistro per Android è il gesto "indietro": qui apre le notifiche.
+    PredictiveBackHandler { events ->
+        var fromLeft = false
+        events.collect { fromLeft = it.swipeEdge == BackEventCompat.EDGE_LEFT && it.progress > 0f }
+        if (fromLeft && m.config.notifPanel && query.isBlank()) openNotes()
+        reset()
+    }
     LaunchedEffect(m.homePresses) { reset(); scroll.scrollTo(0) }
 
     val arrangement = when (c.theme.align) {
@@ -89,11 +98,17 @@ fun Home(
         Modifier.fillMaxSize().edgeSwipe(
             canUp = { !scroll.canScrollForward && !searching }, canDown = { !scroll.canScrollBackward && !searching },
             onUp = { reset(); openDrawer() }, onDown = openNotifications,
+            onRight = { if (c.notifPanel && !searching) { reset(); openNotes() } },
         ),
     ) {
         Column(
             Modifier.fillMaxSize().verticalScroll(scroll).heightIn(min = maxHeight)
-                .pointerInput(Unit) { detectTapGestures(onLongPress = { openSettings() }, onTap = { reset() }) }
+                .pointerInput(c.doubleTapLock) {
+                    detectTapGestures(
+                        onDoubleTap = if (c.doubleTapLock) ({ if (!LockService.lock()) show(Sheet.LockAccess) }) else null,
+                        onLongPress = { openSettings() }, onTap = { reset() },
+                    )
+                }
                 .padding(vertical = 12.dp),
             verticalArrangement = if (c.bottom) Arrangement.Bottom else Arrangement.Top,
         ) {
@@ -115,7 +130,7 @@ fun Home(
                         key(searchSession) { InputLine(query, { query = it }, look.search, onDone = go) }
                         if (searching) {
                             search(m.visible, query) { it.label }.take(8).forEach { a ->
-                                key(a.key) { AppLine(a, onLongClick = { show(Sheet.App(a.key)) }) { launch(a) } }
+                                key(a.key) { AppLine(a, count = m.badge(a), onLongClick = { show(Sheet.App(a.key)) }) { launch(a) } }
                             }
                             TextLine(look.web(query.trim()), accent = true, onClick = go)
                         }
@@ -145,15 +160,15 @@ private fun HomeApps(m: LauncherModel, show: (Sheet) -> Unit, launch: (AppItem) 
     for (e in m.config.home) {
         if (e.folder != null) key("~" + e.folder) {
             TextLine(
-                look.folder(e.folder, e.open), accent = true,
+                look.folder(e.folder, e.open) + if (e.open) "" else badge(e.apps.mapNotNull { m.byKey[it] }.sumOf { m.badge(it) }), accent = true,
                 onLongClick = { show(Sheet.Folder(e.folder)) },
             ) { m.update { it.toggleFolder(e.folder) } }
             val indent = Modifier.padding(start = if (align == Align.LEFT) 20.dp else 0.dp, end = if (align == Align.RIGHT) 20.dp else 0.dp)
             if (e.open) e.apps.mapNotNull { m.byKey[it] }.forEach { a ->
-                key(a.key) { AppLine(a, indent, onLongClick = { show(Sheet.App(a.key)) }) { launch(a) } }
+                key(a.key) { AppLine(a, indent, m.badge(a), onLongClick = { show(Sheet.App(a.key)) }) { launch(a) } }
             }
         } else m.byKey[e.app]?.let { a ->
-            key(a.key) { AppLine(a, onLongClick = { show(Sheet.App(a.key)) }) { launch(a) } }
+            key(a.key) { AppLine(a, count = m.badge(a), onLongClick = { show(Sheet.App(a.key)) }) { launch(a) } }
         }
     }
 }
@@ -231,7 +246,7 @@ private fun InfoItem(m: LauncherModel, type: BlockType) {
     }
 }
 
-private fun dateText(skeleton: String, d: Date): String {
+internal fun dateText(skeleton: String, d: Date): String {
     val l = Locale.getDefault()
     return SimpleDateFormat(DateFormat.getBestDateTimePattern(l, skeleton), l).format(d)
 }
@@ -247,6 +262,8 @@ fun Drawer(m: LauncherModel, close: () -> Unit, openSettings: () -> Unit, show: 
         shown.withIndex().groupBy({ indexLetter(it.value.label) }, { it.index }).map { it.key to it.value.first() }.sortedBy { it.second }
     }
     val launch = { a: AppItem -> close(); m.open(a) }
+    val noted = if (m.config.notifSection && query.isBlank()) m.noted else emptyList()
+    val offset = if (noted.isEmpty()) 0 else noted.size + 2 // le app con notifiche e i due titoli
     LaunchedEffect(query) { list.scrollToItem(0) }
     // Un dito che parte dalla barra delle lettere può essere preso per il gesto "indietro" di Android.
     var barTouch by remember { mutableLongStateOf(0L) }
@@ -264,17 +281,22 @@ fun Drawer(m: LauncherModel, close: () -> Unit, openSettings: () -> Unit, show: 
         Gap()
         Row(Modifier.weight(1f)) {
             LazyColumn(Modifier.weight(1f).fillMaxSize(), list) {
-                items(shown, key = { it.key }) { a -> AppLine(a, onLongClick = { show(Sheet.App(a.key)) }) { launch(a) } }
+                if (noted.isNotEmpty()) {
+                    item(key = "#notifiche") { Line(look.head("notifiche"), Modifier.fillMaxWidth(), accent = true) }
+                    items(noted, key = { "#" + it.key }) { a -> AppLine(a, count = m.count(a), onLongClick = { show(Sheet.App(a.key)) }) { launch(a) } }
+                    item(key = "#tutte") { Line(look.head("tutte le app"), Modifier.fillMaxWidth().padding(top = 12.dp), accent = true) }
+                }
+                items(shown, key = { it.key }) { a -> AppLine(a, count = m.badge(a), onLongClick = { show(Sheet.App(a.key)) }) { launch(a) } }
             }
             if (query.isBlank() && letters.size > 1) {
                 Column(
-                    Modifier.width(32.dp).fillMaxSize().systemGestureExclusion().pointerInput(letters) {
+                    Modifier.width(32.dp).fillMaxSize().systemGestureExclusion().pointerInput(letters, offset) {
                         awaitEachGesture {
                             var y = awaitFirstDown().also { it.consume() }.position.y
                             while (true) {
                                 barTouch = SystemClock.uptimeMillis()
                                 val i = (y / size.height * letters.size).toInt().coerceIn(letters.indices)
-                                scope.launch { list.scrollToItem(letters[i].second) }
+                                scope.launch { list.scrollToItem(letters[i].second + offset) }
                                 val change = awaitPointerEvent().changes.first()
                                 change.consume()
                                 if (!change.pressed) break

@@ -1,0 +1,5 @@
+<resources>
+    <string name="lock_service">term-launcher: blocca schermo</string>
+    <string name="lock_service_description">Serve solo a bloccare lo schermo con un doppio tocco sulla home. Non legge il contenuto delle schermate e non riceve eventi dalle altre app.</string>
+    <string name="note_service">term-launcher: notifiche</string>
+</resources>

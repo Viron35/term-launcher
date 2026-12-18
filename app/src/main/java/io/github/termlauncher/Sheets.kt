@@ -1,11 +1,16 @@
 package io.github.termlauncher
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.style.TextAlign
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -58,10 +63,36 @@ fun Sheets(m: LauncherModel, sheet: Sheet, go: (Sheet?) -> Unit) {
             close()
         }
         Sheet.PickCity -> CityPrompt(m, close)
+        Sheet.LockAccess -> Panel("blocco con doppio tocco", close) {
+            if (!LockService.supported) Line("Serve Android 9 o successivo.", align = TextAlign.Start)
+            else {
+                Line("Attiva \"term-launcher: blocca schermo\" nelle impostazioni di accessibilità. Il launcher lo usa solo per bloccare lo schermo.", align = TextAlign.Start)
+                MenuLine("apri accessibilità") { close(); m.start(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                Restricted(m, close)
+            }
+        }
+        Sheet.NoteAccess -> Panel("accesso alle notifiche", close) {
+            Line("Il launcher potrà leggere tutte le notifiche. Restano solo in memoria: non vengono salvate né inviate.", align = TextAlign.Start)
+            MenuLine("apri le impostazioni") { close(); m.start(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+            Restricted(m, close)
+        }
+        Sheet.LockWallpaper -> Panel("sfondo della schermata di blocco", close) {
+            Line("Lo sfondo attuale verrà sostituito dal colore del tema. Android non permette di salvarlo: per riaverlo dovrai reimpostarlo a mano.", align = TextAlign.Start)
+            MenuLine("sostituisci") { m.update { it.copy(lockWallpaper = true) }; close() }
+            MenuLine("annulla", close)
+        }
         Sheet.PickWeatherApp -> Panel("quale app apre il meteo?", close) {
             m.visible.forEach { a -> MenuLine(a.label) { m.update { it.copy(weatherApp = a.key) }; close() } }
         }
     }
+}
+
+/** Da Android 13 le app installate da un file hanno questi permessi bloccati finché l'utente non li sblocca. */
+@Composable
+private fun Restricted(m: LauncherModel, close: () -> Unit) {
+    if (Build.VERSION.SDK_INT < 33) return
+    Line("Se la voce è bloccata: informazioni app, menu ⋮, \"Consenti impostazioni con limitazioni\".", align = TextAlign.Start)
+    MenuLine("informazioni app") { close(); m.start(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${BuildConfig.APPLICATION_ID}"))) }
 }
 
 @Composable
