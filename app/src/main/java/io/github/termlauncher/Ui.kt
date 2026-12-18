@@ -43,6 +43,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -176,9 +177,14 @@ fun Prompt(title: String, initial: String, onDismiss: () -> Unit, extra: @Compos
     LaunchedEffect(Unit) { focus.requestFocus() }
 }
 
-/** Swipe verticale che parte quando la lista non può più scorrere in quella direzione. */
+/**
+ * Swipe verticale che parte quando la lista non può più scorrere in quella direzione.
+ * I gesti che iniziano entro [ignoreRight] dal bordo destro vengono ignorati.
+ */
 @Composable
-fun Modifier.edgeSwipe(canUp: () -> Boolean, canDown: () -> Boolean, onUp: () -> Unit, onDown: () -> Unit): Modifier {
+fun Modifier.edgeSwipe(
+    canUp: () -> Boolean, canDown: () -> Boolean, onUp: () -> Unit, onDown: () -> Unit, ignoreRight: Dp = 0.dp,
+): Modifier {
     val up by rememberUpdatedState(onUp)
     val down by rememberUpdatedState(onDown)
     val mayUp by rememberUpdatedState(canUp)
@@ -187,6 +193,7 @@ fun Modifier.edgeSwipe(canUp: () -> Boolean, canDown: () -> Boolean, onUp: () ->
         val limit = 64.dp.toPx()
         awaitEachGesture {
             val first = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            if (first.position.x > size.width - ignoreRight.toPx()) return@awaitEachGesture
             val upOk = mayUp()
             val downOk = mayDown()
             while (true) {

@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.net.Uri
 import android.os.BatteryManager
+import android.os.SystemClock
 import android.provider.AlarmClock
 import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
@@ -28,6 +29,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -36,6 +38,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -240,10 +243,13 @@ fun Drawer(m: LauncherModel, close: () -> Unit, openSettings: () -> Unit, show: 
     }
     val launch = { a: AppItem -> close(); m.open(a) }
     LaunchedEffect(query) { list.scrollToItem(0) }
+    // Un dito che parte dalla barra delle lettere può essere preso per il gesto "indietro" di Android.
+    var barTouch by remember { mutableLongStateOf(0L) }
+    BackHandler { if (SystemClock.uptimeMillis() - barTouch > 1000) close() }
 
     Column(
         Modifier.fillMaxSize().padding(top = 12.dp).edgeSwipe(
-            canUp = { false }, canDown = { !list.canScrollBackward }, onUp = {}, onDown = close,
+            canUp = { false }, canDown = { !list.canScrollBackward }, onUp = {}, onDown = close, ignoreRight = 48.dp,
         ),
     ) {
         TextLine("./impostazioni", accent = true, onClick = openSettings)
@@ -257,10 +263,11 @@ fun Drawer(m: LauncherModel, close: () -> Unit, openSettings: () -> Unit, show: 
             }
             if (query.isBlank() && letters.size > 1) {
                 Column(
-                    Modifier.width(32.dp).fillMaxSize().pointerInput(letters) {
+                    Modifier.width(32.dp).fillMaxSize().systemGestureExclusion().pointerInput(letters) {
                         awaitEachGesture {
                             var y = awaitFirstDown().also { it.consume() }.position.y
                             while (true) {
+                                barTouch = SystemClock.uptimeMillis()
                                 val i = (y / size.height * letters.size).toInt().coerceIn(letters.indices)
                                 scope.launch { list.scrollToItem(letters[i].second) }
                                 val change = awaitPointerEvent().changes.first()
