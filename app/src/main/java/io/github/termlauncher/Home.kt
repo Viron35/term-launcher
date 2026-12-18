@@ -45,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -65,7 +66,11 @@ fun Home(
     val focus = LocalFocusManager.current
     val scroll = rememberScrollState()
     var query by remember { mutableStateOf("") }
-    val reset = { query = ""; focus.clearFocus() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    // Il campo va ricreato, non solo svuotato: cambiare il testo di un campo attivo riavvia
+    // la sessione di input e Android riapre la tastiera.
+    var searchSession by remember { mutableIntStateOf(0) }
+    val reset = { focus.clearFocus(); keyboard?.hide(); if (query.isNotEmpty()) searchSession++; query = "" }
     val launch = { a: AppItem -> reset(); m.open(a) }
     BackHandler { reset() }
     LaunchedEffect(m.homePresses) { reset(); scroll.scrollTo(0) }
@@ -102,7 +107,7 @@ fun Home(
                     BlockType.SEARCH -> Column {
                         val go = { val q = query.trim(); if (q.isNotEmpty()) { reset(); m.searchWeb(q) } }
                         Gap()
-                        InputLine(query, { query = it }, "> cerca_", onDone = go)
+                        key(searchSession) { InputLine(query, { query = it }, "> cerca_", onDone = go) }
                         if (searching) {
                             search(m.visible, query) { it.label }.take(8).forEach { a ->
                                 key(a.key) { AppLine(a, onLongClick = { show(Sheet.App(a.key)) }) { launch(a) } }

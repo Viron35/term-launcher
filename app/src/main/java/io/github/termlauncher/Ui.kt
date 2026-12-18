@@ -26,6 +26,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -104,16 +105,17 @@ fun InputLine(
     action: ImeAction = ImeAction.Search, onDone: () -> Unit,
 ) {
     val look = LocalLook.current
+    var focused by remember { mutableStateOf(false) }
     BasicTextField(
-        value, onValue, modifier.fillMaxWidth().padding(vertical = (look.theme.spacing / 2f).dp),
+        value, onValue, modifier.onFocusChanged { focused = it.isFocused }.fillMaxWidth().padding(vertical = (look.theme.spacing / 2f).dp),
         textStyle = look.style.copy(textAlign = look.textAlign),
         singleLine = true,
-        visualTransformation = if (value.isEmpty()) VisualTransformation.None else PromptPrefix,
+        visualTransformation = if (value.isEmpty() && !focused) VisualTransformation.None else PromptPrefix,
         cursorBrush = SolidColor(look.accent),
         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = action),
         keyboardActions = KeyboardActions(onAny = { onDone() }),
         decorationBox = { field ->
-            if (value.isEmpty()) {
+            if (value.isEmpty() && !focused) {
                 BasicText(hint, Modifier.fillMaxWidth(), style = look.style.copy(color = look.accent, textAlign = look.textAlign))
             }
             field()
