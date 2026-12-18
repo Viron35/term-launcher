@@ -2,6 +2,7 @@ package io.github.termlauncher
 
 import android.Manifest
 import android.app.Application
+import android.app.role.RoleManager
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.LauncherApps
@@ -19,7 +20,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.text.font.FontFamily
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
@@ -55,6 +55,21 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
         private set
     var userFont by mutableStateOf(loadFont(fontFile))
         private set
+
+    var isDefault by mutableStateOf(false)
+        private set
+
+    /** Vero solo la prima volta che viene chiamata dopo l'installazione. */
+    fun firstOpen(): Boolean = !prefs.getBoolean("asked", false).also { prefs.edit().putBoolean("asked", true).apply() }
+
+    fun checkDefault() {
+        isDefault = if (Build.VERSION.SDK_INT >= 29) {
+            app.getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_HOME)
+        } else {
+            val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            app.packageManager.resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName == app.packageName
+        }
+    }
 
     /** Cresce a ogni pressione del tasto home. */
     var homePresses by mutableIntStateOf(0)
@@ -214,6 +229,6 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
         theme { it.copy(font = "file") }
     }
 
-    private fun loadFont(f: File): FontFamily? =
-        if (!f.exists()) null else runCatching { Typeface.Builder(f).build() }.getOrNull()?.let { FontFamily(it) }
+    private fun loadFont(f: File): Typeface? =
+        if (!f.exists()) null else runCatching { Typeface.Builder(f).build() }.getOrNull()
 }

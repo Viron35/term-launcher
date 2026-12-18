@@ -1,8 +1,6 @@
 package io.github.termlauncher
 
 import android.Manifest
-import android.content.Intent
-import android.provider.Settings as AndroidSettings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
@@ -21,15 +19,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 private class Ask(val title: String, val initial: String, val swatches: Boolean = false, val ok: (String) -> Boolean)
 
@@ -39,7 +40,7 @@ private val PREFIXES = listOf("", "> ", "$ ", "./", "- ")
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun Settings(m: LauncherModel, close: () -> Unit, show: (Sheet) -> Unit) {
+fun Settings(m: LauncherModel, close: () -> Unit, requestDefault: () -> Unit, show: (Sheet) -> Unit) {
     val look = LocalLook.current
     val c = m.config
     val t = c.theme
@@ -58,17 +59,28 @@ fun Settings(m: LauncherModel, close: () -> Unit, show: (Sheet) -> Unit) {
     }
 
     Column(Modifier.fillMaxSize().padding(top = 12.dp)) {
-        Line("< impostazioni", Modifier.fillMaxWidth(), accent = true, align = TextAlign.Start, onClick = close)
-        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp).border(1.dp, look.text).padding(10.dp)) {
-            Line("~/${t.format("Anteprima")}", Modifier.fillMaxWidth(), accent = true)
+        Line(look.back, Modifier.fillMaxWidth(), accent = true, align = TextAlign.Start, onClick = close)
+        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp).frame(look, 14.dp).padding(10.dp)) {
+            Line(look.folder("Anteprima"), Modifier.fillMaxWidth(), accent = true)
             Line(t.prefix + t.format("Fotocamera"), Modifier.fillMaxWidth())
         }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-            Head("tema")
+            Head("stile")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                STYLES.forEach { s ->
+                    val on = s.style == t.style
+                    Line(look.selected(on, s.style), Modifier.padding(vertical = 4.dp), accent = on) { m.update { it.applyStyle(s.style) } }
+                }
+            }
+            Row2("ripristina questo stile", "...") { m.update { it.resetStyle() } }
+            Row2("scritte e riquadri", if (look.plain) "semplici" else "da terminale") { m.theme { it.copy(deco = Deco.entries.after(it.deco)) } }
+            Row2("ora grande", if (t.bigClock) "sì" else "no") { m.theme { it.copy(bigClock = !it.bigClock) } }
+
+            Head("colori")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                 PRESETS.forEach { (name, p) ->
                     val on = listOf(t.text, t.background, t.accent) == p
-                    Line(if (on) "[$name]" else name, Modifier.padding(vertical = 4.dp), accent = on) {
+                    Line(look.selected(on, name), Modifier.padding(vertical = 4.dp), accent = on) {
                         m.theme { it.copy(text = p[0], background = p[1], accent = p[2]) }
                     }
                 }
@@ -76,6 +88,11 @@ fun Settings(m: LauncherModel, close: () -> Unit, show: (Sheet) -> Unit) {
             Row2("testo", t.text) { askColor("testo", t.text) { th, v -> th.copy(text = v) } }
             Row2("sfondo", t.background) { askColor("sfondo", t.background) { th, v -> th.copy(background = v) } }
             Row2("accento", t.accent) { askColor("accento", t.accent) { th, v -> th.copy(accent = v) } }
+
+            Head("testo e spazi")
+            Row2("spessore", mapOf(300 to "leggero", 400 to "normale", 500 to "medio", 700 to "grassetto")[t.weight].orEmpty()) {
+                m.theme { it.copy(weight = WEIGHTS.after(it.weight)) }
+            }
             Row2("font", if (t.font == "system") "di sistema" else t.font) {
                 val fonts = if (m.userFont == null) FONTS - "file" else FONTS
                 m.theme { it.copy(font = fonts.after(it.font)) }
@@ -99,7 +116,7 @@ fun Settings(m: LauncherModel, close: () -> Unit, show: (Sheet) -> Unit) {
             Head("home")
             c.blocks.forEach { b ->
                 Row(Modifier.fillMaxWidth()) {
-                    Line((if (b.on) "[x] " else "[ ] ") + b.type.label, Modifier.weight(1f).padding(vertical = 4.dp), align = TextAlign.Start) {
+                    Line(look.check(b.on, b.type.label), Modifier.weight(1f).padding(vertical = 4.dp), align = TextAlign.Start) {
                         m.update { it.toggleBlock(b.type) }
                     }
                     Key("↑") { m.update { it.moveBlock(b.type, -1) } }
@@ -138,8 +155,8 @@ fun Settings(m: LauncherModel, close: () -> Unit, show: (Sheet) -> Unit) {
             Row2("importa", "json") { import.launch(arrayOf("*/*")) }
 
             Head("sistema")
-            Row2("launcher predefinito", "...") { m.start(Intent(AndroidSettings.ACTION_HOME_SETTINGS)) }
-            Line("# dati meteo: open-meteo.com", Modifier.padding(vertical = 12.dp), align = TextAlign.Start)
+            Row2("launcher predefinito", if (m.isDefault) "sì" else "no, imposta", requestDefault)
+            Line(look.ui(if (look.plain) "dati meteo: open-meteo.com" else "# dati meteo: open-meteo.com"), Modifier.padding(vertical = 12.dp), align = TextAlign.Start)
         }
     }
 
@@ -158,24 +175,29 @@ fun Settings(m: LauncherModel, close: () -> Unit, show: (Sheet) -> Unit) {
 }
 
 @Composable
-private fun Head(text: String) = Line("## $text", Modifier.fillMaxWidth().padding(top = 18.dp), accent = true, align = TextAlign.Start)
+private fun Head(text: String) = Line(LocalLook.current.head(text), Modifier.fillMaxWidth().padding(top = 18.dp), accent = true, align = TextAlign.Start)
 
 @Composable
 private fun Row2(name: String, value: String, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 4.dp)) {
-        Line(name, Modifier.weight(1f), align = TextAlign.Start)
+        Line(LocalLook.current.ui(name), Modifier.weight(1f), align = TextAlign.Start)
         Line(value, Modifier.padding(start = 12.dp), accent = true, align = TextAlign.End)
     }
 }
 
 @Composable
-private fun Key(text: String, onClick: () -> Unit) =
-    Line(text, Modifier.padding(horizontal = 4.dp).border(1.dp, LocalLook.current.text).size(40.dp, 36.dp), accent = true, align = TextAlign.Center, onClick = onClick)
+private fun Key(text: String, onClick: () -> Unit) {
+    val look = LocalLook.current
+    Box(
+        Modifier.padding(horizontal = 4.dp, vertical = 2.dp).frame(look).size(40.dp, 36.dp).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { BasicText(text, style = look.style.copy(color = look.accent, fontSize = 18.sp)) }
+}
 
 @Composable
 private fun Stepper(name: String, value: Int, change: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        Line("$name $value", Modifier.weight(1f), align = TextAlign.Start)
+        Line(LocalLook.current.ui("$name $value"), Modifier.weight(1f), align = TextAlign.Start)
         Key("-") { change(-1) }
         Key("+") { change(1) }
     }

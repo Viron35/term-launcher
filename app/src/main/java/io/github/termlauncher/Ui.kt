@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -26,11 +27,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.AnnotatedString
@@ -61,7 +65,34 @@ class Look(val theme: Theme, font: FontFamily) {
         Align.RIGHT -> TextAlign.End
     }
     val style = TextStyle(color = text, fontFamily = font, fontSize = theme.size.sp)
+    val plain = theme.deco == Deco.PLAIN
+
+    /** Fondo dei riquadri; sui colori scuri serve più stacco perché si distingua. */
+    val surface = lerp(background, text, if (background.luminance() < 0.1f) 0.25f else 0.1f)
+
+    /** Scritta dell'interfaccia: com'è nel terminale, con l'iniziale maiuscola (e lettere del tema) altrove. */
+    fun ui(s: String) = if (plain) theme.format(s.replaceFirstChar { it.uppercase() }) else s
+
+    private fun pick(terminal: String, other: String) = if (plain) theme.format(other) else terminal
+    val search = pick("> cerca_", "Cerca")
+    val filter = pick("> filtra_", "Filtra")
+    val allApps = pick("ls ~/apps", "Tutte le app")
+    val settings = pick("./impostazioni", "Impostazioni")
+    val back = pick("< impostazioni", "‹ Impostazioni")
+    val ok = pick("[ ok ]", "OK")
+    val emptyHome = pick("# scorri verso l'alto e tieni premuta un'app per metterla qui", "Scorri verso l'alto e tieni premuta un'app per metterla qui")
+    fun web(q: String) = if (plain) theme.format("Cerca sul web: ") + q else "web: $q"
+    fun folder(name: String, open: Boolean = true) =
+        if (plain) theme.format(name) + (if (open) "" else " ›") else "~/" + theme.format(name) + (if (open) "" else " +")
+    fun head(s: String) = if (plain) ui(s) else "## $s"
+    fun check(on: Boolean, s: String) = if (plain) (if (on) "● " else "○ ") + ui(s) else (if (on) "[x] " else "[ ] ") + s
+    fun selected(on: Boolean, s: String) = if (!on) ui(s) else if (plain) "• " + ui(s) else "[$s]"
 }
+
+/** Riquadro di finestre e pulsanti: bordo netto nel terminale, fondo morbido e arrotondato altrove. */
+fun Modifier.frame(look: Look, radius: Dp = 10.dp): Modifier =
+    if (look.plain) clip(RoundedCornerShape(radius)).background(look.surface)
+    else background(look.background).border(1.dp, look.text)
 
 val LocalLook = staticCompositionLocalOf<Look> { error("Look mancante") }
 
@@ -72,6 +103,7 @@ fun Line(
     modifier: Modifier = Modifier,
     accent: Boolean = false,
     align: TextAlign = LocalLook.current.textAlign,
+    scale: Float = 1f,
     onLongClick: (() -> Unit)? = null,
     onClick: (() -> Unit)? = null,
 ) {
@@ -81,7 +113,7 @@ fun Line(
         modifier
             .then(if (onClick != null) Modifier.combinedClickable(onLongClick = onLongClick, onClick = onClick) else Modifier)
             .padding(vertical = (look.theme.spacing / 2f).dp),
-        style = look.style.copy(color = if (accent) look.accent else look.text, textAlign = align),
+        style = look.style.copy(color = if (accent) look.accent else look.text, textAlign = align, fontSize = look.style.fontSize * scale),
     )
 }
 
@@ -128,7 +160,7 @@ fun InputLine(
         value, onValue, modifier.onFocusChanged { focused = it.isFocused }.fillMaxWidth().padding(vertical = (look.theme.spacing / 2f).dp),
         textStyle = look.style.copy(textAlign = look.textAlign),
         singleLine = true,
-        visualTransformation = if (value.isEmpty() && !focused) VisualTransformation.None else PromptPrefix,
+        visualTransformation = if (look.plain || (value.isEmpty() && !focused)) VisualTransformation.None else PromptPrefix,
         cursorBrush = SolidColor(look.accent),
         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = action),
         keyboardActions = KeyboardActions(onAny = { onDone() }),
@@ -146,10 +178,10 @@ fun Panel(title: String, onDismiss: () -> Unit, content: @Composable () -> Unit)
     val look = LocalLook.current
     Dialog(onDismiss) {
         Column(
-            Modifier.fillMaxWidth().heightIn(max = 560.dp).background(look.background).border(1.dp, look.text)
+            Modifier.fillMaxWidth().heightIn(max = 560.dp).frame(look, 22.dp)
                 .verticalScroll(rememberScrollState()).padding(16.dp),
         ) {
-            Line(title, Modifier.fillMaxWidth(), accent = true, align = TextAlign.Start)
+            Line(look.ui(title), Modifier.fillMaxWidth(), accent = true, align = TextAlign.Start)
             content()
         }
     }
@@ -157,7 +189,7 @@ fun Panel(title: String, onDismiss: () -> Unit, content: @Composable () -> Unit)
 
 @Composable
 fun MenuLine(text: String, onClick: () -> Unit) =
-    Line(text, Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(vertical = 4.dp), align = TextAlign.Start, onClick = onClick)
+    Line(LocalLook.current.ui(text), Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(vertical = 4.dp), align = TextAlign.Start, onClick = onClick)
 
 @Composable
 fun Prompt(title: String, initial: String, onDismiss: () -> Unit, extra: @Composable () -> Unit = {}, onOk: (String) -> Unit) {
@@ -172,7 +204,7 @@ fun Prompt(title: String, initial: String, onDismiss: () -> Unit, extra: @Compos
             keyboardActions = KeyboardActions(onAny = { onOk(value.text.trim()) }),
         )
         extra()
-        MenuLine("[ ok ]") { onOk(value.text.trim()) }
+        MenuLine(look.ok) { onOk(value.text.trim()) }
     }
     LaunchedEffect(Unit) { focus.requestFocus() }
 }

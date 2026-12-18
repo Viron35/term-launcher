@@ -101,7 +101,9 @@ fun Home(
             val groups = mutableListOf<MutableList<BlockType>>()
             for (b in c.blocks) {
                 if (!b.on || (searching && b.type != BlockType.SEARCH)) continue
-                if (b.type.isInfo && groups.lastOrNull()?.first()?.isInfo == true) groups.last() += b.type
+                val last = groups.lastOrNull()?.first()
+                val alone = c.theme.bigClock && (b.type == BlockType.TIME || last == BlockType.TIME)
+                if (b.type.isInfo && last?.isInfo == true && !alone) groups.last() += b.type
                 else groups += mutableListOf(b.type)
             }
             for (g in groups) key(g.first()) {
@@ -110,18 +112,18 @@ fun Home(
                     BlockType.SEARCH -> Column {
                         val go = { val q = query.trim(); if (q.isNotEmpty()) { reset(); m.searchWeb(q) } }
                         Gap()
-                        key(searchSession) { InputLine(query, { query = it }, "> cerca_", onDone = go) }
+                        key(searchSession) { InputLine(query, { query = it }, look.search, onDone = go) }
                         if (searching) {
                             search(m.visible, query) { it.label }.take(8).forEach { a ->
                                 key(a.key) { AppLine(a, onLongClick = { show(Sheet.App(a.key)) }) { launch(a) } }
                             }
-                            TextLine("web: ${query.trim()}", accent = true, onClick = go)
+                            TextLine(look.web(query.trim()), accent = true, onClick = go)
                         }
                     }
                     BlockType.APPS -> Column { Gap(); HomeApps(m, show, launch) }
                     BlockType.DRAWER -> Column {
                         Gap()
-                        TextLine("ls ~/apps", accent = true) { openDrawer() }
+                        TextLine(look.allApps, accent = true) { openDrawer() }
                     }
                     else -> FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = arrangement) { g.forEach { InfoItem(m, it) } }
                 }
@@ -135,14 +137,15 @@ private fun Gap() = Spacer(Modifier.height((8 + LocalLook.current.theme.spacing)
 
 @Composable
 private fun HomeApps(m: LauncherModel, show: (Sheet) -> Unit, launch: (AppItem) -> Unit) {
-    val align = LocalLook.current.theme.align
+    val look = LocalLook.current
+    val align = look.theme.align
     if (m.config.home.isEmpty()) {
-        Line("# scorri verso l'alto e tieni premuta un'app per metterla qui", Modifier.fillMaxWidth())
+        Line(look.emptyHome, Modifier.fillMaxWidth())
     }
     for (e in m.config.home) {
         if (e.folder != null) key("~" + e.folder) {
             TextLine(
-                "~/" + LocalLook.current.theme.format(e.folder) + if (e.open) "" else " +", accent = true,
+                look.folder(e.folder, e.open), accent = true,
                 onLongClick = { show(Sheet.Folder(e.folder)) },
             ) { m.update { it.toggleFolder(e.folder) } }
             val indent = Modifier.padding(start = if (align == Align.LEFT) 20.dp else 0.dp, end = if (align == Align.RIGHT) 20.dp else 0.dp)
@@ -161,13 +164,13 @@ private fun WeatherLine(m: LauncherModel, show: (Sheet) -> Unit) {
     val w = m.weather
     val configured = c.city != null || c.autoLocation
     val text = when {
-        !configured -> "meteo: scegli la città"
+        !configured -> LocalLook.current.ui("meteo: scegli la città")
         w != null -> {
             val old = System.currentTimeMillis() - w.at > 2 * 3_600_000L
             c.theme.format(w.line()) + if (old) " (ore ${DateFormat.getTimeFormat(LocalContext.current).format(Date(w.at))})" else ""
         }
-        m.weatherFailed -> "meteo: non disponibile"
-        else -> "meteo: ..."
+        m.weatherFailed -> LocalLook.current.ui("meteo: non disponibile")
+        else -> LocalLook.current.ui("meteo: ...")
     }
     TextLine(text, onLongClick = { show(Sheet.PickCity) }) {
         val app = c.weatherApp?.let { m.byKey[it] }
@@ -215,7 +218,9 @@ private fun InfoItem(m: LauncherModel, type: BlockType) {
             }
         }
     }
-    Line(LocalLook.current.theme.format(text), accent = type == BlockType.TIME) {
+    val theme = LocalLook.current.theme
+    val big = theme.bigClock && type == BlockType.TIME
+    Line(theme.format(text), accent = type == BlockType.TIME && !big, scale = if (big) 2.4f else 1f) {
         m.start(
             when (type) {
                 BlockType.DATE -> Intent(Intent.ACTION_VIEW, Uri.parse("content://com.android.calendar/time/${System.currentTimeMillis()}"))
@@ -252,8 +257,8 @@ fun Drawer(m: LauncherModel, close: () -> Unit, openSettings: () -> Unit, show: 
             canUp = { false }, canDown = { !list.canScrollBackward }, onUp = {}, onDown = close, ignoreRight = 48.dp,
         ),
     ) {
-        TextLine("./impostazioni", accent = true, onClick = openSettings)
-        InputLine(query, { query = it }, "> filtra_", action = androidx.compose.ui.text.input.ImeAction.Go) {
+        TextLine(look.settings, accent = true, onClick = openSettings)
+        InputLine(query, { query = it }, look.filter, action = androidx.compose.ui.text.input.ImeAction.Go) {
             if (query.isNotBlank()) shown.firstOrNull()?.let(launch)
         }
         Gap()

@@ -6,6 +6,9 @@ import java.text.Normalizer
 
 enum class Align { LEFT, CENTER, RIGHT }
 enum class LetterCase { NORMAL, LOWER, UPPER }
+
+/** Scritte e riquadri: TERMINAL usa prompt e percorsi, PLAIN parole comuni. */
+enum class Deco { TERMINAL, PLAIN }
 enum class BlockType(val label: String) {
     TIME("ora"), DATE("data"), BATTERY("batteria"), ALARM("prossima sveglia"),
     WEATHER("meteo"), SEARCH("ricerca"), APPS("app"), DRAWER("riga tutte le app");
@@ -25,6 +28,11 @@ data class Theme(
     val align: Align = Align.LEFT,
     val letterCase: LetterCase = LetterCase.LOWER,
     val prefix: String = "",
+    /** Nome dello stile di partenza, uno di [STYLES]. */
+    val style: String = "terminale",
+    val deco: Deco = Deco.TERMINAL,
+    val weight: Int = 400,
+    val bigClock: Boolean = false,
 ) {
     fun sanitized(): Theme {
         val d = Theme()
@@ -36,6 +44,8 @@ data class Theme(
             size = size.coerceIn(10, 40),
             spacing = spacing.coerceIn(0, 32),
             prefix = prefix.take(8),
+            style = if (STYLES.any { it.style == style }) style else d.style,
+            weight = if (weight in WEIGHTS) weight else d.weight,
         )
     }
 
@@ -47,6 +57,21 @@ data class Theme(
 }
 
 val FONTS = listOf("monospace", "system", "sans-serif", "serif", "file")
+
+val WEIGHTS = listOf(300, 400, 500, 700)
+
+private val PLAIN = Theme(deco = Deco.PLAIN, font = "system", letterCase = LetterCase.NORMAL, bigClock = true)
+
+/** Stili completi: scritte, font, spazi e colori. */
+val STYLES: List<Theme> = listOf(
+    Theme(),
+    PLAIN.copy(style = "lista", text = "#F2F2F2", background = "#000000", accent = "#9A9A9A", size = 20, spacing = 14),
+    PLAIN.copy(style = "lista chiara", text = "#1A1A1A", background = "#FAFAFA", accent = "#6B6B6B", size = 20, spacing = 14),
+    PLAIN.copy(style = "libro", text = "#2B2622", background = "#F5F1E6", accent = "#A0410D", font = "serif", size = 20, spacing = 10),
+    PLAIN.copy(style = "dattilo", text = "#2A2A2A", background = "#EFEBE0", accent = "#8B1E1E", font = "monospace", size = 17, bigClock = false),
+    PLAIN.copy(style = "poster", text = "#111111", background = "#FFD400", accent = "#A30015", size = 28, spacing = 4, letterCase = LetterCase.UPPER, weight = 700),
+    PLAIN.copy(style = "notte", text = "#8A8F98", background = "#000000", accent = "#6F93BD", size = 18, spacing = 12, align = Align.CENTER, letterCase = LetterCase.LOWER, weight = 300),
+)
 
 /** I preset cambiano solo i colori: il resto delle scelte dell'utente resta com'è. */
 val PRESETS: List<Pair<String, List<String>>> = listOf(
@@ -101,16 +126,28 @@ data class Config(
     val city: City? = null,
     val autoLocation: Boolean = false,
     val weatherApp: String? = null,
+    /** Gli stili già usati, con le modifiche dell'utente. */
+    val themes: Map<String, Theme> = emptyMap(),
 ) {
     fun sanitized(): Config {
         val known = blocks.distinctBy { it.type }
         return copy(
             theme = theme.sanitized(),
+            themes = themes.mapValues { it.value.sanitized() },
             blocks = known + DEFAULT_BLOCKS.filter { d -> known.none { it.type == d.type } },
             home = home.filter { (it.app == null) != (it.folder == null) },
             searchUrl = if (isSearchUrl(searchUrl)) searchUrl else GOOGLE,
         )
     }
+
+    /** Cambia stile conservando le modifiche fatte a quello attuale. */
+    fun applyStyle(name: String): Config {
+        val preset = STYLES.firstOrNull { it.style == name } ?: return this
+        if (name == theme.style) return this
+        return copy(theme = themes[name] ?: preset, themes = themes + (theme.style to theme))
+    }
+
+    fun resetStyle() = copy(theme = STYLES.first { it.style == theme.style })
 
     fun moveBlock(type: BlockType, delta: Int) = copy(blocks = blocks.moved(blocks.indexOfFirst { it.type == type }, delta))
 

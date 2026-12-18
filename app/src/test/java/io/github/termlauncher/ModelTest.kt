@@ -50,6 +50,22 @@ class ModelTest {
         assertEquals("monospace", Theme(font = "boh").sanitized().font)
     }
 
+    @Test fun `cambiare stile conserva le modifiche`() {
+        val mine = base.copy(theme = Theme(size = 16, spacing = 0))
+        val list = mine.applyStyle("lista")
+        assertEquals(Deco.PLAIN, list.theme.deco)
+        assertEquals(mine.theme, list.applyStyle("terminale").theme)
+        assertEquals(mine, mine.applyStyle("boh"))
+        assertEquals(Theme(), mine.resetStyle().theme)
+        assertEquals(base.home, list.home)
+    }
+
+    @Test fun `gli stili sono validi e le vecchie configurazioni restano terminale`() {
+        STYLES.forEach { assertEquals(it, it.sanitized()) }
+        assertEquals(STYLES.size, STYLES.map { it.style }.toSet().size)
+        assertEquals(Theme(size = 16), decodeConfig("""{"theme":{"size":16}}""").theme)
+    }
+
     @Test fun `i blocchi mancanti vengono ripristinati`() {
         val c = Config(blocks = listOf(Block(BlockType.APPS))).sanitized()
         assertEquals(BlockType.APPS, c.blocks.first().type)

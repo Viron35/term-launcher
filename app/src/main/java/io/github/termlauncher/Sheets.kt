@@ -36,7 +36,7 @@ fun Sheets(m: LauncherModel, sheet: Sheet, go: (Sheet?) -> Unit) {
             }
         }
         is Sheet.PickFolder -> Panel("cartella", close) {
-            c.home.mapNotNull { it.folder }.forEach { f -> MenuLine("~/$f") { m.update { it.place(sheet.key, f) }; close() } }
+            c.home.mapNotNull { it.folder }.forEach { f -> MenuLine(LocalLook.current.folder(f)) { m.update { it.place(sheet.key, f) }; close() } }
             MenuLine("+ nuova cartella") { go(Sheet.NewFolder(sheet.key)) }
         }
         is Sheet.NewFolder -> Prompt("nome della cartella", "", close) { name ->
@@ -47,7 +47,7 @@ fun Sheets(m: LauncherModel, sheet: Sheet, go: (Sheet?) -> Unit) {
             m.update { it.copy(names = if (name.isEmpty()) it.names - sheet.key else it.names + (sheet.key to name)) }
             close()
         }
-        is Sheet.Folder -> Panel("~/${sheet.name}", close) {
+        is Sheet.Folder -> Panel(LocalLook.current.folder(sheet.name), close) {
             MenuLine("sposta su") { m.update { it.moveFolder(sheet.name, -1) } }
             MenuLine("sposta giù") { m.update { it.moveFolder(sheet.name, 1) } }
             MenuLine("rinomina") { go(Sheet.RenameFolder(sheet.name)) }
