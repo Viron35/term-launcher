@@ -8,6 +8,7 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
+import android.content.pm.ShortcutInfo
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import android.graphics.Typeface
@@ -41,6 +42,8 @@ import kotlin.coroutines.resume
 import kotlin.math.abs
 
 class AppItem(val key: String, val label: String, val component: ComponentName, val user: UserHandle)
+
+val ShortcutInfo.title get() = shortLabel?.toString().orEmpty().ifBlank { id }
 
 private const val WEATHER_MAX_AGE = 30 * 60_000L
 
@@ -204,6 +207,34 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
             .onFailure { toast("impossibile aprire ${e.name}") }
     }
 
+    /** Azioni rapide offerte dall'app ("Aggiungi promemoria"...). Android le mostra solo al launcher predefinito. */
+    fun shortcuts(a: AppItem): List<ShortcutInfo> {
+        val query = LauncherApps.ShortcutQuery().setActivity(a.component).setQueryFlags(
+            LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC,
+        )
+        return runCatching { launcherApps.getShortcuts(query, a.user) }.getOrNull().orEmpty()
+            .filter { it.isEnabled }.sortedWith(compareBy({ !it.isDeclaredInManifest }, { it.rank }))
+    }
+
+    fun open(s: ShortcutInfo) {
+        runCatching { launcherApps.startShortcut(s, null, null) }.onFailure { toast("impossibile aprire ${s.title}") }
+    }
+
+    private fun pinOf(s: ShortcutInfo) = Pin(s.`package`, s.id, users.getSerialNumberForUser(s.userHandle))
+
+    private fun pinned(p: Pin) = config.home.mapNotNull { it.pin }.filter { it.pkg == p.pkg && it.user == p.user }.map { it.id }
+
+    /** Mette nella home un'azione rapida, come riga di testo. */
+    fun addShortcut(s: ShortcutInfo) {
+        val pin = pinOf(s)
+        val e = HomeEntry(pin = pin, name = s.title)
+        if (config.entry(e.id) != null) return toast("è già nella home")
+        runCatching { launcherApps.pinShortcuts(pin.pkg, pinned(pin) + pin.id, s.userHandle) }
+            .onFailure { return toast("non aggiunto alla home") }
+        update { it.addEntry(e) }
+        homePresses++
+    }
+
     fun addWidget(id: Int) {
         val info = widgets.info(id)
         val min = ((info?.minHeight ?: 0) / app.resources.displayMetrics.density).toInt()
@@ -218,8 +249,7 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
         pinRequest = null
         val s = request.shortcutInfo ?: return
         if (!runCatching { request.accept() }.getOrDefault(false)) return toast("collegamento non aggiunto")
-        val pin = Pin(s.`package`, s.id, users.getSerialNumberForUser(s.userHandle))
-        update { it.addEntry(HomeEntry(pin = pin, name = s.shortLabel?.toString().orEmpty().ifBlank { s.id })) }
+        update { it.addEntry(HomeEntry(pin = pinOf(s), name = s.title)) }
     }
 
     /** Toglie dalla home un link, un collegamento o un widget. */
@@ -227,8 +257,7 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
         update { it.removeEntry(e.id) }
         e.widget?.let(widgets::deleteAppWidgetId)
         e.pin?.let { p ->
-            val left = config.home.mapNotNull { it.pin }.filter { it.pkg == p.pkg && it.user == p.user }.map { it.id }
-            runCatching { launcherApps.pinShortcuts(p.pkg, left, users.getUserForSerialNumber(p.user)!!) }
+            runCatching { launcherApps.pinShortcuts(p.pkg, pinned(p), users.getUserForSerialNumber(p.user)!!) }
         }
     }
 

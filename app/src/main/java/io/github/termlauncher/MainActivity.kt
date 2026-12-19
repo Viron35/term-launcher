@@ -57,6 +57,8 @@ sealed interface Sheet {
     data object NewLink : Sheet
     data class LinkName(val url: String) : Sheet
     data object PickWidget : Sheet
+    /** Azioni rapide e widget di un'app da mettere nella home. */
+    data class AddFrom(val key: String) : Sheet
     data object ConfirmPin : Sheet
     data object PickCity : Sheet
     data object LockAccess : Sheet

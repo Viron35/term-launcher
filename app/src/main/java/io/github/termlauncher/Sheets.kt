@@ -2,6 +2,7 @@ package io.github.termlauncher
 
 import android.appwidget.AppWidgetProviderInfo
 import android.content.Intent
+import android.content.pm.ShortcutInfo
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -36,8 +37,11 @@ fun Sheets(m: LauncherModel, sheet: Sheet, addWidget: (AppWidgetProviderInfo) ->
             val key = a.key
             val onHome = c.isOnHome(key)
             val inFolder = c.home.any { key in it.apps }
+            val actions = shortcutsOf(m, a)
             Panel(a.label, close) {
+                actions?.take(5)?.forEach { s -> MenuLine("› " + s.title) { close(); m.open(s) } }
                 if (!onHome || inFolder) MenuLine(if (inFolder) "sposta fuori dalla cartella" else "aggiungi alla home") { m.update { it.place(key, null) }; close() }
+                MenuLine("aggiungi widget...") { go(Sheet.AddFrom(key)) }
                 MenuLine("metti in una cartella...") { go(Sheet.PickFolder(key)) }
                 if (inFolder) {
                     MenuLine("sposta su") { m.update { it.moveApp(key, -1) } }
@@ -102,11 +106,12 @@ fun Sheets(m: LauncherModel, sheet: Sheet, addWidget: (AppWidgetProviderInfo) ->
                 close()
             }
         }
+        is Sheet.AddFrom -> m.byKey[sheet.key]?.let { a -> AddFromPanel(m, a, close) { close(); addWidget(it) } }
         Sheet.PickWidget -> WidgetPanel(m, close) { close(); addWidget(it) }
         Sheet.ConfirmPin -> {
             val cancel = { m.pinRequest = null; close() }
             Panel("aggiungere alla home?", cancel) {
-                Line(m.pinRequest?.shortcutInfo?.shortLabel?.toString().orEmpty(), align = TextAlign.Start)
+                Line(m.pinRequest?.shortcutInfo?.title.orEmpty(), align = TextAlign.Start)
                 MenuLine("aggiungi") { m.acceptPin(); close() }
                 MenuLine("annulla", cancel)
             }
@@ -157,6 +162,38 @@ private fun PositionPanel(m: LauncherModel, e: HomeEntry, close: () -> Unit) {
         Row2("in fondo allo schermo", yes(e.end)) { edit { it.copy(end = !it.end) } }
         MenuLine("ripristina") { edit { it.copy(gap = 0, shift = 0, align = null, end = false) } }
         MenuLine(LocalLook.current.ok, close)
+    }
+}
+
+/** null finché non sono state lette. */
+@Composable
+private fun shortcutsOf(m: LauncherModel, a: AppItem): List<ShortcutInfo>? {
+    val list by produceState<List<ShortcutInfo>?>(null, a.key) { value = withContext(Dispatchers.IO) { m.shortcuts(a) } }
+    return list
+}
+
+@Composable
+private fun AddFromPanel(m: LauncherModel, a: AppItem, close: () -> Unit, pick: (AppWidgetProviderInfo) -> Unit) {
+    val look = LocalLook.current
+    val pm = LocalContext.current.packageManager
+    val actions = shortcutsOf(m, a)
+    val widgets by produceState<List<Pair<String, AppWidgetProviderInfo>>?>(null, a.key) {
+        value = withContext(Dispatchers.IO) {
+            m.widgets.available().filter { it.provider.packageName == a.component.packageName && it.profile == a.user }
+                .map { (it.loadLabel(pm) ?: a.label) to it }
+        }
+    }
+    Panel("aggiungi alla home", close) {
+        if (!m.isDefault) Line(look.ui("per vedere le azioni rapide imposta term-launcher come launcher predefinito"), align = TextAlign.Start)
+        if (!actions.isNullOrEmpty()) {
+            Line(look.head("azioni rapide"), accent = true, align = TextAlign.Start)
+            actions.forEach { s -> MenuLine(s.title) { close(); m.addShortcut(s) } }
+        }
+        widgets?.let { list ->
+            if (list.isNotEmpty()) Line(look.head("widget grafici"), accent = true, align = TextAlign.Start)
+            list.forEach { (name, info) -> MenuLine(name) { pick(info) } }
+            if (list.isEmpty() && actions?.isEmpty() == true && m.isDefault) Line(look.ui("questa app non ne offre"), align = TextAlign.Start)
+        }
     }
 }
 
