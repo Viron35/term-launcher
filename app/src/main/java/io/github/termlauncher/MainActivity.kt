@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.LauncherApps
 import android.graphics.Color as AndroidColor
 import android.graphics.Typeface
 import android.os.Build
@@ -37,7 +38,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 
-enum class Screen { HOME, DRAWER, SETTINGS }
+enum class Screen { HOME, DRAWER, SETTINGS, NOTES }
 
 /** Finestra aperta sopra la schermata corrente. */
 sealed interface Sheet {
@@ -47,7 +48,20 @@ sealed interface Sheet {
     data class Rename(val key: String) : Sheet
     data class Folder(val name: String) : Sheet
     data class RenameFolder(val name: String) : Sheet
+    /** Menu di un link o di un collegamento. */
+    data class Entry(val id: String) : Sheet
+    data class RenameEntry(val id: String) : Sheet
+    data class Position(val id: String) : Sheet
+    data object NewLink : Sheet
+    data class LinkName(val url: String) : Sheet
+    data object PickWidget : Sheet
+    /** Azioni rapide di un'app da mettere nella home. */
+    data class AddFrom(val key: String) : Sheet
+    data object ConfirmPin : Sheet
     data object PickCity : Sheet
+    data object LockAccess : Sheet
+    data object NoteAccess : Sheet
+    data object LockWallpaper : Sheet
     data object PickWeatherApp : Sheet
 }
 
@@ -72,8 +86,15 @@ class MainActivity : ComponentActivity() {
             .onFailure { openHomeSettings() }
     }
 
+    private fun readPin(intent: Intent) {
+        if (intent.action != LauncherApps.ACTION_CONFIRM_PIN_SHORTCUT) return
+        val request = getSystemService(LauncherApps::class.java).getPinItemRequest(intent) ?: return
+        if (request.isValid && request.requestType == LauncherApps.PinItemRequest.REQUEST_TYPE_SHORTCUT) model.pinRequest = request
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) readPin(intent)
         setContent { Root(model, ::setBars, ::openNotifications) { requestDefault(fromSettings = true) } }
         model.checkDefault()
         if (model.firstOpen() && !model.isDefault) requestDefault(fromSettings = false)
@@ -82,12 +103,15 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.hasCategory(Intent.CATEGORY_HOME)) model.homePresses++
+        readPin(intent)
     }
 
     override fun onResume() {
         super.onResume()
+        model.checkNoteAccess()
         model.checkDefault()
         model.refreshWeather()
+        model.checkRelease()
     }
 
     private fun setBars(light: Boolean) {
@@ -133,20 +157,26 @@ fun Root(m: LauncherModel, setBars: (Boolean) -> Unit, openNotifications: () -> 
     val context = LocalContext.current
     val userFont = m.userFont
     val look = remember(theme, userFont, context) { Look(theme, FontFamily(typeface(context, theme, userFont))) }
+    val listTheme = m.config.listTheme
+    val listLook = remember(listTheme, userFont, context) { Look(listTheme, FontFamily(typeface(context, listTheme, userFont))) }
     val light = look.background.luminance() > 0.4f
     LaunchedEffect(light) { setBars(light) }
 
     var screen by remember { mutableStateOf(Screen.HOME) }
     var sheet by remember { mutableStateOf<Sheet?>(null) }
     LaunchedEffect(m.homePresses) { screen = Screen.HOME; sheet = null }
+    LaunchedEffect(m.pinRequest) { if (m.pinRequest != null) { screen = Screen.HOME; sheet = Sheet.ConfirmPin } }
     BackHandler { screen = Screen.HOME }
 
     CompositionLocalProvider(LocalLook provides look) {
         Box(Modifier.fillMaxSize().background(look.background).safeDrawingPadding().padding(horizontal = 20.dp)) {
             when (screen) {
-                Screen.HOME -> Home(m, { screen = Screen.DRAWER }, { screen = Screen.SETTINGS }, openNotifications) { sheet = it }
-                Screen.DRAWER -> Drawer(m, { screen = Screen.HOME }, { screen = Screen.SETTINGS }) { sheet = it }
-                Screen.SETTINGS -> Settings(m, { screen = Screen.HOME }, requestDefault) { sheet = it }
+                Screen.HOME -> Home(m, { screen = Screen.DRAWER }, { screen = Screen.SETTINGS }, openNotifications, { screen = Screen.NOTES }) { sheet = it }
+                Screen.NOTES -> NotesScreen(m, { screen = Screen.HOME }) { sheet = it }
+                Screen.DRAWER -> CompositionLocalProvider(LocalLook provides listLook) {
+                    Drawer(m, { screen = Screen.HOME }, { screen = Screen.SETTINGS }) { sheet = it }
+                }
+                Screen.SETTINGS -> Settings(m, listLook, { screen = Screen.HOME }, requestDefault) { sheet = it }
             }
         }
         sheet?.let { Sheets(m, it) { next -> sheet = next } }

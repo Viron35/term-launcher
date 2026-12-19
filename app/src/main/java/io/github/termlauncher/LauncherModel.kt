@@ -2,11 +2,15 @@ package io.github.termlauncher
 
 import android.Manifest
 import android.app.Application
+import android.app.WallpaperManager
 import android.app.role.RoleManager
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
+import android.content.pm.ShortcutInfo
+import android.graphics.Bitmap
+import android.graphics.Color as AndroidColor
 import android.graphics.Typeface
 import android.location.Location
 import android.location.LocationManager
@@ -14,17 +18,20 @@ import android.net.Uri
 import android.os.Build
 import android.os.UserHandle
 import android.os.UserManager
+import android.service.notification.NotificationListenerService
 import android.widget.Toast
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -35,6 +42,8 @@ import kotlin.coroutines.resume
 import kotlin.math.abs
 
 class AppItem(val key: String, val label: String, val component: ComponentName, val user: UserHandle)
+
+val ShortcutInfo.title get() = shortLabel?.toString().orEmpty().ifBlank { id }
 
 private const val WEATHER_MAX_AGE = 30 * 60_000L
 
@@ -55,6 +64,9 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
         private set
     var userFont by mutableStateOf(loadFont(fontFile))
         private set
+
+    /** Collegamento che un'altra app chiede di mettere nella home, in attesa di conferma. */
+    var pinRequest by mutableStateOf<LauncherApps.PinItemRequest?>(null)
 
     var isDefault by mutableStateOf(false)
         private set
@@ -87,6 +99,9 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
         override fun onPackageRemoved(packageName: String, user: UserHandle) {
             installed.filter { it.component.packageName == packageName && it.user == user }
                 .forEach { gone -> update { it.removeFromHome(gone.key) } }
+            val serial = users.getSerialNumberForUser(user)
+            config.entries.filter { it.pin?.pkg == packageName && it.pin.user == serial }
+                .forEach { gone -> update { it.removeFromHome(gone.id) } }
             reload()
         }
         override fun onPackageAdded(packageName: String, user: UserHandle) = reload()
@@ -103,8 +118,57 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
     override fun onCleared() = launcherApps.unregisterCallback(callback)
 
     fun update(change: (Config) -> Config) {
-        config = change(config)
+        val old = config
+        config = change(old)
+        if (config.lockWallpaper && (!old.lockWallpaper || old.theme.background != config.theme.background)) setLockWallpaper()
         prefs.edit().putString("config", json.encodeToString(Config.serializer(), config)).apply()
+    }
+
+    private var wallpaperJob: Job? = null
+
+    private fun setLockWallpaper() {
+        wallpaperJob?.cancel()
+        wallpaperJob = viewModelScope.launch {
+            delay(600) // provando più colori di fila si applica solo l'ultimo
+            val color = AndroidColor.parseColor(config.theme.background)
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    val screen = app.resources.displayMetrics
+                    val image = Bitmap.createBitmap(screen.widthPixels, screen.heightPixels, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }
+                    WallpaperManager.getInstance(app).setBitmap(image, null, false, WallpaperManager.FLAG_LOCK) != 0
+                }.getOrDefault(false)
+            }
+            if (!ok) toast("sfondo della schermata di blocco non modificato")
+        }
+    }
+
+    // --- notifiche
+
+    var noteAccess by mutableStateOf(false)
+        private set
+
+    private val counts by derivedStateOf { Notes.items.groupBy { it.app }.mapValues { e -> e.value.sumOf { it.count } } }
+
+    fun count(a: AppItem) = counts[a.component.packageName to a.user] ?: 0
+
+    /** Numero da mostrare accanto al nome, 0 se l'opzione è spenta. */
+    fun badge(a: AppItem) = if (config.notifCount) count(a) else 0
+
+    /** Come [badge], per l'elenco di tutte le app. */
+    fun listBadge(a: AppItem) = if (config.listCount) count(a) else 0
+
+    /** App con notifiche, dalla più recente. */
+    val noted by derivedStateOf {
+        groupRecent(Notes.items, { it.app }, { it.time }).flatMap { (app, _) ->
+            visible.filter { it.component.packageName == app.first && it.user == app.second }
+        }
+    }
+
+    fun checkNoteAccess() {
+        noteAccess = app.packageName in NotificationManagerCompat.getEnabledListenerPackages(app)
+        if (noteAccess && Notes.service == null) {
+            runCatching { NotificationListenerService.requestRebind(ComponentName(app, NoteService::class.java)) }
+        }
     }
 
     fun theme(change: (Theme) -> Theme) = update { it.copy(theme = change(it.theme)) }
@@ -130,6 +194,93 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
     fun open(a: AppItem) {
         runCatching { launcherApps.startMainActivity(a.component, a.user, null, null) }
             .onFailure { toast("impossibile aprire ${a.label}") }
+    }
+
+    /** Apre un link o un collegamento della home. */
+    fun open(e: HomeEntry) {
+        if (e.link != null) return start(Intent(Intent.ACTION_VIEW, Uri.parse(e.link)))
+        val pin = e.pin ?: return
+        runCatching { launcherApps.startShortcut(pin.pkg, pin.id, null, null, users.getUserForSerialNumber(pin.user)!!) }
+            .onFailure { toast("impossibile aprire ${e.name}") }
+    }
+
+    /** Azioni rapide offerte dall'app ("Aggiungi promemoria"...). Android le mostra solo al launcher predefinito. */
+    fun shortcuts(a: AppItem): List<ShortcutInfo> {
+        val query = LauncherApps.ShortcutQuery().setActivity(a.component).setQueryFlags(
+            LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC,
+        )
+        return runCatching { launcherApps.getShortcuts(query, a.user) }.getOrNull().orEmpty()
+            .filter { it.isEnabled }.sortedWith(compareBy({ !it.isDeclaredInManifest }, { it.rank }))
+    }
+
+    fun open(s: ShortcutInfo) {
+        runCatching { launcherApps.startShortcut(s, null, null) }.onFailure { toast("impossibile aprire ${s.title}") }
+    }
+
+    private fun pinOf(s: ShortcutInfo) = Pin(s.`package`, s.id, users.getSerialNumberForUser(s.userHandle))
+
+    private fun pinned(p: Pin) = config.entries.mapNotNull { it.pin }.filter { it.pkg == p.pkg && it.user == p.user }.map { it.id }
+
+    /** Mette nella home un'azione rapida, come riga di testo. */
+    fun addShortcut(s: ShortcutInfo) {
+        val pin = pinOf(s)
+        val e = HomeEntry(pin = pin, name = s.title)
+        if (config.entry(e.id) != null) return toast("è già nella home")
+        runCatching { launcherApps.pinShortcuts(pin.pkg, pinned(pin) + pin.id, s.userHandle) }
+            .onFailure { return toast("non aggiunto alla home") }
+        update { it.addEntry(e) }
+        homePresses++
+    }
+
+    fun acceptPin() {
+        val request = pinRequest ?: return
+        pinRequest = null
+        val s = request.shortcutInfo ?: return
+        if (!runCatching { request.accept() }.getOrDefault(false)) return toast("collegamento non aggiunto")
+        update { it.addEntry(HomeEntry(pin = pinOf(s), name = s.title)) }
+    }
+
+    /** Toglie dalla home un link o un collegamento. */
+    fun remove(e: HomeEntry) {
+        update { it.removeFromHome(e.id) }
+        e.pin?.let { p ->
+            runCatching { launcherApps.pinShortcuts(p.pkg, pinned(p), users.getUserForSerialNumber(p.user)!!) }
+        }
+    }
+
+    // --- aggiornamenti
+
+    /** Ultima versione pubblicata, se è più nuova di quella installata. */
+    var release by mutableStateOf(newer(prefs.getString("release", null)))
+        private set
+    private var releaseJob: Job? = null
+
+    /** Segno accanto alle impostazioni quando c'è una versione nuova. */
+    val updateMark get() = if (config.updateCheck && release != null) " [*]" else ""
+
+    private fun newer(tag: String?) = tag?.takeIf { isNewer(it, BuildConfig.VERSION_NAME) }
+
+    fun openRelease() = start(Intent(Intent.ACTION_VIEW, Uri.parse(RELEASES)))
+
+    /** Automatico una volta al giorno se l'opzione è attiva; [manual] controlla subito e dice com'è andata. */
+    fun checkRelease(manual: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (releaseJob?.isActive == true) return
+        if (!manual && (!config.updateCheck || now - prefs.getLong("releaseAt", 0) in 0 until UPDATE_INTERVAL)) return
+        releaseJob = viewModelScope.launch {
+            try {
+                val tag = latestRelease()
+                release = newer(tag)
+                prefs.edit().putString("release", tag).putLong("releaseAt", now).apply()
+                if (manual) toast(release?.let { "versione ${it.removePrefix("v")} disponibile" } ?: "hai già l'ultima versione")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Senza rete si riprova fra un'ora.
+                prefs.edit().putLong("releaseAt", now - UPDATE_INTERVAL + 3_600_000L).apply()
+                if (manual) toast("controllo non riuscito")
+            }
+        }
     }
 
     fun info(a: AppItem) {
@@ -213,7 +364,8 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
     fun import(uri: Uri) {
         val text = runCatching { app.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() } }.getOrNull()
         val new = text?.let { importInto(config, it) } ?: return toast("file non valido")
-        update { new }
+        // Un file importato non deve cambiare da solo lo sfondo del telefono.
+        update { new.copy(lockWallpaper = it.lockWallpaper) }
         weather = null
         refreshWeather(force = true)
         toast("importato")

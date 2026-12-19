@@ -1,13 +1,30 @@
 package io.github.termlauncher
 
+import android.content.Intent
+import android.content.pm.ShortcutInfo
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import android.view.Gravity
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun Sheets(m: LauncherModel, sheet: Sheet, go: (Sheet?) -> Unit) {
@@ -17,13 +34,19 @@ fun Sheets(m: LauncherModel, sheet: Sheet, go: (Sheet?) -> Unit) {
         is Sheet.App -> m.byKey[sheet.key]?.let { a ->
             val key = a.key
             val onHome = c.isOnHome(key)
-            val inFolder = c.home.any { key in it.apps }
+            val inFolder = c.inFolder(key)
+            val actions = shortcutsOf(m, a)
             Panel(a.label, close) {
+                actions?.take(5)?.forEach { s -> MenuLine("› " + s.title) { close(); m.open(s) } }
                 if (!onHome || inFolder) MenuLine(if (inFolder) "sposta fuori dalla cartella" else "aggiungi alla home") { m.update { it.place(key, null) }; close() }
+                MenuLine("aggiungi widget...") { go(Sheet.AddFrom(key)) }
                 MenuLine("metti in una cartella...") { go(Sheet.PickFolder(key)) }
-                if (onHome) {
+                if (inFolder) {
                     MenuLine("sposta su") { m.update { it.moveApp(key, -1) } }
                     MenuLine("sposta giù") { m.update { it.moveApp(key, 1) } }
+                }
+                if (onHome) {
+                    if (!inFolder) MenuLine("posizione e spazi...") { go(Sheet.Position(key)) }
                     MenuLine("togli dalla home") { m.update { it.removeFromHome(key) }; close() }
                 }
                 MenuLine("rinomina") { go(Sheet.Rename(key)) }
@@ -48,20 +71,149 @@ fun Sheets(m: LauncherModel, sheet: Sheet, go: (Sheet?) -> Unit) {
             close()
         }
         is Sheet.Folder -> Panel(LocalLook.current.folder(sheet.name), close) {
-            MenuLine("sposta su") { m.update { it.moveFolder(sheet.name, -1) } }
-            MenuLine("sposta giù") { m.update { it.moveFolder(sheet.name, 1) } }
+            MenuLine("posizione e spazi...") { go(Sheet.Position("~" + sheet.name)) }
             MenuLine("rinomina") { go(Sheet.RenameFolder(sheet.name)) }
-            MenuLine("elimina cartella (le app restano)") { m.update { it.dissolveFolder(sheet.name) }; close() }
+            MenuLine("elimina cartella (il contenuto resta)") { m.update { it.dissolveFolder(sheet.name) }; close() }
         }
         is Sheet.RenameFolder -> Prompt("nome della cartella", sheet.name, close) { name ->
             m.update { it.renameFolder(sheet.name, name) }
             close()
         }
+        is Sheet.Entry -> c.entry(sheet.id)?.let { e ->
+            val inFolder = c.inFolder(e.id)
+            Panel(e.name, close) {
+                e.link?.let { Line(it, align = TextAlign.Start, maxLines = 2) }
+                if (inFolder) {
+                    MenuLine("sposta fuori dalla cartella") { m.update { it.place(e.id, null) }; close() }
+                    MenuLine("sposta su") { m.update { it.moveApp(e.id, -1) } }
+                    MenuLine("sposta giù") { m.update { it.moveApp(e.id, 1) } }
+                } else MenuLine("posizione e spazi...") { go(Sheet.Position(e.id)) }
+                MenuLine("metti in una cartella...") { go(Sheet.PickFolder(e.id)) }
+                MenuLine("rinomina") { go(Sheet.RenameEntry(e.id)) }
+                MenuLine("togli dalla home") { m.remove(e); close() }
+            }
+        }
+        is Sheet.RenameEntry -> Prompt("nuovo nome", c.entry(sheet.id)?.name.orEmpty(), close) { name ->
+            if (name.isNotEmpty()) m.update { it.editEntry(sheet.id) { e -> e.copy(name = name) } }
+            close()
+        }
+        is Sheet.Position -> c.entry(sheet.id)?.let { e -> PositionPanel(m, e, close) }
+        Sheet.NewLink -> Prompt("indirizzo della pagina web", "", close) { text ->
+            val url = webAddress(text)
+            if (url == null) m.toast("indirizzo non valido") else go(Sheet.LinkName(url))
+        }
+        is Sheet.LinkName -> key(sheet) {
+            Prompt("nome del collegamento", hostOf(sheet.url), close) { name ->
+                val new = HomeEntry(link = sheet.url, name = name.ifEmpty { hostOf(sheet.url) })
+                m.toast(if (c.entry(new.id) == null) "aggiunto alla home" else "è già nella home")
+                m.update { it.addEntry(new) }
+                close()
+            }
+        }
+        is Sheet.AddFrom -> m.byKey[sheet.key]?.let { a -> AddFromPanel(m, a, close) }
+        Sheet.PickWidget -> WidgetPanel(m, close)
+        Sheet.ConfirmPin -> {
+            val cancel = { m.pinRequest = null; close() }
+            Panel("aggiungere alla home?", cancel) {
+                Line(m.pinRequest?.shortcutInfo?.title.orEmpty(), align = TextAlign.Start)
+                MenuLine("aggiungi") { m.acceptPin(); close() }
+                MenuLine("annulla", cancel)
+            }
+        }
         Sheet.PickCity -> CityPrompt(m, close)
+        Sheet.LockAccess -> Panel("blocco con doppio tocco", close) {
+            if (!LockService.supported) Line("Serve Android 9 o successivo.", align = TextAlign.Start)
+            else {
+                Line("Attiva \"term-launcher: blocca schermo\" nelle impostazioni di accessibilità. Il launcher lo usa solo per bloccare lo schermo.", align = TextAlign.Start)
+                MenuLine("apri accessibilità") { close(); m.start(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                Restricted(m, close)
+            }
+        }
+        Sheet.NoteAccess -> Panel("accesso alle notifiche", close) {
+            Line("Il launcher potrà leggere tutte le notifiche. Restano solo in memoria: non vengono salvate né inviate.", align = TextAlign.Start)
+            MenuLine("apri le impostazioni") { close(); m.start(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+            Restricted(m, close)
+        }
+        Sheet.LockWallpaper -> Panel("sfondo della schermata di blocco", close) {
+            Line("Lo sfondo attuale verrà sostituito dal colore del tema. Android non permette di salvarlo: per riaverlo dovrai reimpostarlo a mano.", align = TextAlign.Start)
+            MenuLine("sostituisci") { m.update { it.copy(lockWallpaper = true) }; close() }
+            MenuLine("annulla", close)
+        }
         Sheet.PickWeatherApp -> Panel("quale app apre il meteo?", close) {
             m.visible.forEach { a -> MenuLine(a.label) { m.update { it.copy(weatherApp = a.key) }; close() } }
         }
     }
+}
+
+@Composable
+private fun PositionPanel(m: LauncherModel, e: HomeEntry, close: () -> Unit) {
+    val edit = { change: (HomeEntry) -> HomeEntry -> m.update { it.editEntry(e.id, change) } }
+    val side = e.align ?: m.config.theme.align
+    Panel("posizione e spazi", close, if (e.end) Gravity.TOP else Gravity.BOTTOM) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+            Line(LocalLook.current.ui("sposta"), Modifier.weight(1f), align = TextAlign.Start)
+            Key("↑") { m.update { it.moveEntry(e.id, -1) } }
+            Key("↓") { m.update { it.moveEntry(e.id, 1) } }
+        }
+        Stepper("spazio sopra", e.gap) { d -> edit { it.copy(gap = it.gap + 8 * d) } }
+        Stepper("spazio sotto", e.below) { d -> edit { it.copy(below = it.below + 8 * d) } }
+        Row2("allineamento", if (e.align == null) "come la home" else ALIGN_NAMES[e.align.ordinal]) {
+            edit { it.copy(align = (listOf(null) + Align.entries).after(it.align)) }
+        }
+        if (side != Align.CENTER) Stepper("distanza dal lato", e.shift) { d -> edit { it.copy(shift = it.shift + 8 * d) } }
+        Row2("in fondo allo schermo", yes(e.end)) { edit { it.copy(end = !it.end) } }
+        MenuLine("ripristina") { edit { it.copy(gap = 0, below = 0, shift = 0, align = null, end = false) } }
+        MenuLine(LocalLook.current.ok, close)
+    }
+}
+
+/** null finché non sono state lette. */
+@Composable
+private fun shortcutsOf(m: LauncherModel, a: AppItem): List<ShortcutInfo>? {
+    val list by produceState<List<ShortcutInfo>?>(null, a.key) { value = withContext(Dispatchers.IO) { m.shortcuts(a) } }
+    return list
+}
+
+/** I widget di term-launcher sono le azioni rapide di un'app, mostrate come testo. */
+@Composable
+private fun AddFromPanel(m: LauncherModel, a: AppItem, close: () -> Unit) {
+    val actions = shortcutsOf(m, a)
+    Panel("aggiungi alla home", close) {
+        NeedDefault(m)
+        actions?.forEach { s -> MenuLine(s.title) { close(); m.addShortcut(s) } }
+        if (m.isDefault && actions?.isEmpty() == true) Line(LocalLook.current.ui("questa app non ne offre"), align = TextAlign.Start)
+    }
+}
+
+/** Prima l'app, poi le sue azioni. */
+@Composable
+private fun WidgetPanel(m: LauncherModel, close: () -> Unit) {
+    val groups by produceState<List<Pair<AppItem, List<ShortcutInfo>>>?>(null) {
+        value = withContext(Dispatchers.IO) { m.visible.map { it to m.shortcuts(it) }.filter { it.second.isNotEmpty() } }
+    }
+    var open by remember { mutableStateOf<String?>(null) }
+    Panel("scegli un widget", close) {
+        NeedDefault(m)
+        groups?.forEach { (a, list) ->
+            MenuLine(a.label) { open = if (open == a.key) null else a.key }
+            if (open == a.key) list.forEach { s ->
+                Line(s.title, Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(start = 20.dp), accent = true, align = TextAlign.Start) { close(); m.addShortcut(s) }
+            }
+        } ?: Line("...", align = TextAlign.Start)
+    }
+}
+
+@Composable
+private fun NeedDefault(m: LauncherModel) {
+    if (!m.isDefault) Line(LocalLook.current.ui("per vedere i widget imposta term-launcher come launcher predefinito"), align = TextAlign.Start)
+}
+
+/** Da Android 13 le app installate da un file hanno questi permessi bloccati finché l'utente non li sblocca. */
+@Composable
+private fun Restricted(m: LauncherModel, close: () -> Unit) {
+    if (Build.VERSION.SDK_INT < 33) return
+    Line("Se la voce è bloccata: informazioni app, menu ⋮, \"Consenti impostazioni con limitazioni\".", align = TextAlign.Start)
+    MenuLine("informazioni app") { close(); m.start(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${BuildConfig.APPLICATION_ID}"))) }
 }
 
 @Composable

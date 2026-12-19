@@ -66,6 +66,91 @@ class ModelTest {
         assertEquals(Theme(size = 16), decodeConfig("""{"theme":{"size":16}}""").theme)
     }
 
+    @Test fun `righe e conteggi delle notifiche`() {
+        val lines = listOf(NoteLine(1, "giulio", "ciao\n  come va"), NoteLine(2, "tu", "bene", mine = true), NoteLine(3, "", "solo testo"))
+        assertEquals(listOf("giulio:" to "ciao come va", "tu:" to "bene", "" to "solo testo"), lines.map { it.head to it.body })
+        assertEquals("solo titolo", NoteLine(1, "solo titolo", " ").head)
+        assertEquals(listOf(true, false), listOf(NoteLine(1, " ", "\n").isEmpty, lines[0].isEmpty))
+        assertEquals(2, noteCount(lines))
+        assertEquals(1, noteCount(lines.filter { it.mine }))
+        assertEquals(" [2]", badge(2))
+        assertEquals("", badge(0))
+    }
+
+    @Test fun `gruppi di notifiche dal più recente`() {
+        val items = listOf("mail" to 5L, "chat" to 9L, "mail" to 1L, "chat" to 2L)
+        assertEquals(listOf("chat" to listOf(2L, 9L), "mail" to listOf(1L, 5L)), groupRecent(items, { it.first }, { it.second }).map { g -> g.first to g.second.map { it.second } })
+    }
+
+    @Test fun `le nuove opzioni sono spente per chi aggiorna`() {
+        val c = decodeConfig("{}")
+        assertEquals(List(7) { false }, listOf(c.doubleTapLock, c.lockWallpaper, c.notifCount, c.notifSection, c.notifPanel, c.listCount, c.updateCheck))
+        assertNull(c.list)
+    }
+
+    @Test fun `le righe in fondo si ordinano solo fra loro`() {
+        val c = Config().place("a", null).place("b", null).place("c", null).place("d", null)
+            .editEntry("b") { it.copy(end = true) }.editEntry("d") { it.copy(end = true) }
+        fun order(x: Config) = x.home.partition { !it.end }.toList().map { g -> g.map { it.app } }
+        assertEquals(listOf(listOf("a", "c"), listOf("b", "d")), order(c))
+        assertEquals(listOf(listOf("c", "a"), listOf("b", "d")), order(c.moveEntry("a", 1)))
+        assertEquals(listOf(listOf("a", "c"), listOf("d", "b")), order(c.moveEntry("d", -1)))
+        assertEquals(c, c.moveEntry("c", 1))
+        assertEquals(c, c.moveEntry("boh", 1))
+    }
+
+    @Test fun `righe non valide, doppie o con misure assurde`() {
+        val link = HomeEntry(link = "https://a.it", name = "a")
+        val c = Config(home = listOf(link, link, HomeEntry(), HomeEntry(app = "x", link = "https://b.it"), HomeEntry(link = "javascript:alert(1)"), HomeEntry(app = "y", gap = -5, below = 9999, shift = 9999)))
+        assertEquals(listOf(link, HomeEntry(app = "y", gap = 0, below = MAX_GAP, shift = MAX_SHIFT)), c.sanitized().home)
+        assertEquals(c.sanitized(), c.sanitized().addEntry(link))
+    }
+
+    @Test fun `link e azioni rapide nelle cartelle`() {
+        val link = HomeEntry(link = "https://a.it", name = "a")
+        val pin = HomeEntry(pin = Pin("p", "nuovo", 0), name = "Aggiungi")
+        val c = base.addEntry(link.copy(gap = 8, below = 8, end = true)).addEntry(pin).place(link.id, "social").place(pin.id, "social")
+        assertEquals(listOf(null, "social"), c.home.map { it.folder })
+        assertEquals(listOf("b", "c", link.id, pin.id), c.home[1].apps)
+        assertEquals(listOf(link, pin), c.home[1].extra)
+        assertEquals(c, c.addEntry(link))
+        assertEquals(c, c.sanitized())
+        assertEquals(c, importInto(Config(), json.encodeToString(ExportFile.serializer(), ExportFile(config = c))))
+        assertEquals("b", c.editEntry(link.id) { it.copy(name = "b") }.entry(link.id)?.name)
+        assertEquals(listOf("b", link.id, "c", pin.id), c.moveApp(link.id, -1).home[1].apps)
+        assertEquals(link, c.place(link.id, null).home.last())
+        assertEquals(listOf(pin), c.place(link.id, "altro").home[1].extra)
+        assertEquals(listOf(link), c.place(link.id, "altro").home[2].extra)
+        assertEquals(listOf("a", "b", "c", link.id, pin.id), c.dissolveFolder("social").home.map { it.id })
+        val gone = c.removeFromHome(link.id)
+        assertEquals(listOf(pin) to listOf("b", "c", pin.id), gone.home[1].extra to gone.home[1].apps)
+        assertEquals(listOf("b"), HomeEntry(folder = "f", apps = listOf("b", "link:x"), extra = listOf(HomeEntry(link = "x"))).sanitized().apps)
+    }
+
+    @Test fun `indirizzi web`() {
+        assertEquals("https://esempio.it/a?b=c", webAddress(" esempio.it/a?b=c "))
+        assertEquals("http://esempio.it", webAddress("http://esempio.it"))
+        listOf("", "https://", "file:///etc", "intent://x", "due parole").forEach { assertNull(it, webAddress(it)) }
+        assertEquals("esempio.it", hostOf("https://www.esempio.it/a?b=c"))
+    }
+
+    @Test fun `elenco con aspetto separato`() {
+        val c = Config(theme = Theme(size = 20), notifCount = true)
+        assertEquals(c.theme, c.listTheme)
+        assertEquals(true, c.listCount)
+        val own = c.copy(list = ListStyle(c.theme).copy(size = 99), notifCountList = false).sanitized()
+        assertEquals(40, own.listTheme.size)
+        assertEquals(20, own.theme.size)
+        assertEquals(false, own.listCount)
+        assertEquals(c.theme.text, own.listTheme.text)
+    }
+
+    @Test fun `versioni nuove`() {
+        listOf("v0.3.1", "0.10.0", "v1.0").forEach { assertEquals(it, true, isNewer(it, "0.3.0")) }
+        listOf("v0.3.0", "v0.2.9", "0.3", "boh", "v1.0-beta", "").forEach { assertEquals(it, false, isNewer(it, "0.3.0")) }
+        assertEquals("v0.3.0", parseRelease("""{"tag_name":"v0.3.0","id":1}"""))
+    }
+
     @Test fun `i blocchi mancanti vengono ripristinati`() {
         val c = Config(blocks = listOf(Block(BlockType.APPS))).sanitized()
         assertEquals(BlockType.APPS, c.blocks.first().type)
