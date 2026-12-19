@@ -126,7 +126,7 @@ fun Settings(m: LauncherModel, listLook: Look, start: Page?, close: () -> Unit, 
 
                         Head("righe")
                         c.blocks.forEach { b ->
-                            Row(Modifier.fillMaxWidth()) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Line(look.check(b.on, b.type.label), Modifier.weight(1f).padding(vertical = 4.dp), align = TextAlign.Start) {
                                     m.update { it.toggleBlock(b.type) }
                                 }
@@ -270,15 +270,18 @@ internal fun Row2(name: String, value: String, onClick: () -> Unit) {
 @Composable
 internal fun Key(text: String, onClick: () -> Unit) {
     val look = LocalLook.current
+    // Segue il testo; l'area che risponde al tocco resta comunque più ampia del riquadro.
+    val size = look.theme.size.coerceIn(12, 24)
     Box(
-        Modifier.padding(horizontal = 4.dp, vertical = 2.dp).frame(look).size(40.dp, 36.dp).clickable(onClick = onClick),
+        Modifier.padding(horizontal = 4.dp, vertical = 2.dp).frame(look, (size * 0.5f).dp).size((size * 1.9f).dp, (size * 1.6f).dp)
+            .clickable(null, PressGlow(look.accent, if (look.plain) 0.dp else 2.dp, 0.dp), onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { BasicText(text, style = look.style.copy(color = look.accent, fontSize = 18.sp)) }
+    ) { BasicText(text, style = look.style.copy(color = look.accent, fontSize = size.sp)) }
 }
 
 @Composable
 internal fun Stepper(name: String, value: Int, change: (Int) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Line(LocalLook.current.ui("$name $value"), Modifier.weight(1f), align = TextAlign.Start)
         Key("-") { change(-1) }
         Key("+") { change(1) }

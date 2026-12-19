@@ -18,6 +18,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -152,7 +153,7 @@ private fun PositionPanel(m: LauncherModel, e: HomeEntry, close: () -> Unit) {
     val edit = { change: (HomeEntry) -> HomeEntry -> m.update { it.editEntry(e.id, change) } }
     val side = e.align ?: m.config.theme.align
     Panel("posizione e spazi", close, if (e.end) Gravity.TOP else Gravity.BOTTOM) {
-        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Line(LocalLook.current.ui("sposta"), Modifier.weight(1f), align = TextAlign.Start)
             Key("↑") { m.update { it.moveEntry(e.id, -1) } }
             Key("↓") { m.update { it.moveEntry(e.id, 1) } }
@@ -199,7 +200,7 @@ private fun WidgetPanel(m: LauncherModel, close: () -> Unit) {
         groups?.forEach { (a, list) ->
             MenuLine(a.label) { open = if (open == a.key) null else a.key }
             if (open == a.key) list.forEach { s ->
-                Line(s.title, Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(start = 20.dp), accent = true, align = TextAlign.Start) { close(); m.addShortcut(s) }
+                Line(s.title, Modifier.fillMaxWidth().heightIn(min = LocalLook.current.rowHeight).padding(start = 20.dp), accent = true, align = TextAlign.Start) { close(); m.addShortcut(s) }
             }
         } ?: Line("...", align = TextAlign.Start)
     }

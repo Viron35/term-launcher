@@ -338,7 +338,7 @@ fun Drawer(m: LauncherModel, close: () -> Unit, openSettings: () -> Unit, show: 
                     letters.forEach { (letter, _) ->
                         BasicText(
                             letter.toString(), Modifier.fillMaxWidth(),
-                            style = look.style.copy(color = look.accent, fontSize = 13.sp, textAlign = TextAlign.End),
+                            style = look.style.copy(color = look.accent, fontSize = (look.theme.size * 0.7f).coerceIn(9f, 14f).sp, textAlign = TextAlign.End),
                         )
                     }
                 }

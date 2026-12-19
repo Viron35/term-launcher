@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -81,6 +82,9 @@ class Look(val theme: Theme, font: FontFamily) {
     /** Fondo dei riquadri; sui colori scuri serve più stacco perché si distingua. */
     val surface = lerp(background, text, if (background.luminance() < 0.1f) 0.25f else 0.1f)
 
+    /** Altezza minima delle voci dei menu: segue il testo, ma resta comoda da toccare. */
+    val rowHeight = (theme.size * 2.4f).coerceIn(34f, 48f).dp
+
     /** Scritta dell'interfaccia: com'è nel terminale, con l'iniziale maiuscola (e lettere del tema) altrove. */
     fun ui(s: String) = if (plain) theme.format(s.replaceFirstChar { it.uppercase() }) else s
 
@@ -133,6 +137,7 @@ fun Line(
         text,
         modifier
             .then(if (onClick != null) Modifier.combinedClickable(onLongClick = onLongClick, onClick = onClick) else Modifier)
+            .wrapContentHeight() // nelle voci più alte del testo, lo centra
             .padding(vertical = (look.theme.spacing / 2f).dp),
         style = look.style.copy(color = if (accent) look.accent else look.text, textAlign = align, fontSize = look.style.fontSize * scale),
         maxLines = maxLines,
@@ -235,7 +240,7 @@ fun Tip(text: String, modifier: Modifier = Modifier, align: TextAlign = TextAlig
 
 @Composable
 fun MenuLine(text: String, onClick: () -> Unit) =
-    Line(LocalLook.current.ui(text), Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(vertical = 4.dp), align = TextAlign.Start, onClick = onClick)
+    Line(LocalLook.current.ui(text), Modifier.fillMaxWidth().heightIn(min = LocalLook.current.rowHeight).padding(vertical = 4.dp), align = TextAlign.Start, onClick = onClick)
 
 @Composable
 fun Prompt(title: String, initial: String, onDismiss: () -> Unit, tip: String? = null, extra: @Composable () -> Unit = {}, onOk: (String) -> Unit) {

@@ -21,6 +21,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.activity.viewModels
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -173,7 +174,7 @@ fun Root(m: LauncherModel, setBars: (Boolean) -> Unit, openNotifications: () -> 
     LaunchedEffect(m.pinRequest) { if (m.pinRequest != null) { screen = Screen.HOME; sheet = Sheet.ConfirmPin } }
     BackHandler { screen = Screen.HOME }
 
-    CompositionLocalProvider(LocalLook provides look, LocalHideStatusBar provides m.config.hideStatusBar) {
+    CompositionLocalProvider(LocalLook provides look, LocalIndication provides PressGlow(look.accent), LocalHideStatusBar provides m.config.hideStatusBar) {
         Box(Modifier.fillMaxSize().background(look.background).safeDrawingPadding().padding(horizontal = 20.dp)) {
             when (screen) {
                 Screen.HOME -> Home(
