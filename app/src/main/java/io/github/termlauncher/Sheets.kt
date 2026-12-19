@@ -156,12 +156,13 @@ private fun PositionPanel(m: LauncherModel, e: HomeEntry, close: () -> Unit) {
             Key("↓") { m.update { it.moveEntry(e.id, 1) } }
         }
         Stepper("spazio sopra", e.gap) { d -> edit { it.copy(gap = it.gap + 8 * d) } }
+        Stepper("spazio sotto", e.below) { d -> edit { it.copy(below = it.below + 8 * d) } }
         Row2("allineamento", if (e.align == null) "come la home" else ALIGN_NAMES[e.align.ordinal]) {
             edit { it.copy(align = (listOf(null) + Align.entries).after(it.align)) }
         }
         if (side != Align.CENTER) Stepper("distanza dal lato", e.shift) { d -> edit { it.copy(shift = it.shift + 8 * d) } }
         Row2("in fondo allo schermo", yes(e.end)) { edit { it.copy(end = !it.end) } }
-        MenuLine("ripristina") { edit { it.copy(gap = 0, shift = 0, align = null, end = false) } }
+        MenuLine("ripristina") { edit { it.copy(gap = 0, below = 0, shift = 0, align = null, end = false) } }
         MenuLine(LocalLook.current.ok, close)
     }
 }

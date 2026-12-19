@@ -183,6 +183,7 @@ private fun HomeApps(m: LauncherModel, end: Boolean, show: (Sheet) -> Unit, laun
             }
             e.app == null -> ExtraLine(m, e, place, side, show)
         }
+        if (e.below > 0 && (app != null || e.app == null)) Spacer(Modifier.height(e.below.dp))
     }
 }
 

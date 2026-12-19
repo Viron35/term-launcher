@@ -127,6 +127,8 @@ data class HomeEntry(
     val name: String = "",
     /** Spazio in più sopra la riga, in dp. */
     val gap: Int = 0,
+    /** Spazio in più sotto la riga, o sotto il contenuto della cartella, in dp. */
+    val below: Int = 0,
     /** Distanza dal lato a cui la riga è allineata, in dp. */
     val shift: Int = 0,
     /** null: come il resto della home. */
@@ -150,7 +152,7 @@ data class HomeEntry(
         val inside = extra.filter { it.isValid && it.isExtra && it.id in apps }.distinctBy { it.id }
         val known = inside.map { it.id }.toSet()
         return copy(
-            gap = gap.coerceIn(0, MAX_GAP), shift = shift.coerceIn(0, MAX_SHIFT), extra = inside,
+            gap = gap.coerceIn(0, MAX_GAP), below = below.coerceIn(0, MAX_GAP), shift = shift.coerceIn(0, MAX_SHIFT), extra = inside,
             apps = apps.distinct().filter { it in known || !(it.startsWith("link:") || it.startsWith("pin:")) },
         )
     }
@@ -249,7 +251,7 @@ data class Config(
     /** Mette la riga nella home, o nella cartella indicata, togliendola da dov'era. */
     fun place(key: String, folder: String?): Config {
         // Link e collegamenti portano con sé nome e indirizzo, ma non la posizione che avevano.
-        val extra = entry(key)?.takeIf { it.app == null }?.copy(gap = 0, shift = 0, align = null, end = false)
+        val extra = entry(key)?.takeIf { it.app == null }?.copy(gap = 0, below = 0, shift = 0, align = null, end = false)
         val c = removeFromHome(key)
         if (folder == null) return c.copy(home = c.home + (extra ?: HomeEntry(app = key)))
         val target = c.home.firstOrNull { it.folder == folder }

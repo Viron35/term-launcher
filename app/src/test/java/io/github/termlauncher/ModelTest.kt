@@ -101,15 +101,15 @@ class ModelTest {
 
     @Test fun `righe non valide, doppie o con misure assurde`() {
         val link = HomeEntry(link = "https://a.it", name = "a")
-        val c = Config(home = listOf(link, link, HomeEntry(), HomeEntry(app = "x", link = "https://b.it"), HomeEntry(link = "javascript:alert(1)"), HomeEntry(app = "y", gap = -5, shift = 9999)))
-        assertEquals(listOf(link, HomeEntry(app = "y", gap = 0, shift = MAX_SHIFT)), c.sanitized().home)
+        val c = Config(home = listOf(link, link, HomeEntry(), HomeEntry(app = "x", link = "https://b.it"), HomeEntry(link = "javascript:alert(1)"), HomeEntry(app = "y", gap = -5, below = 9999, shift = 9999)))
+        assertEquals(listOf(link, HomeEntry(app = "y", gap = 0, below = MAX_GAP, shift = MAX_SHIFT)), c.sanitized().home)
         assertEquals(c.sanitized(), c.sanitized().addEntry(link))
     }
 
     @Test fun `link e azioni rapide nelle cartelle`() {
         val link = HomeEntry(link = "https://a.it", name = "a")
         val pin = HomeEntry(pin = Pin("p", "nuovo", 0), name = "Aggiungi")
-        val c = base.addEntry(link.copy(gap = 8, end = true)).addEntry(pin).place(link.id, "social").place(pin.id, "social")
+        val c = base.addEntry(link.copy(gap = 8, below = 8, end = true)).addEntry(pin).place(link.id, "social").place(pin.id, "social")
         assertEquals(listOf(null, "social"), c.home.map { it.folder })
         assertEquals(listOf("b", "c", link.id, pin.id), c.home[1].apps)
         assertEquals(listOf(link, pin), c.home[1].extra)
