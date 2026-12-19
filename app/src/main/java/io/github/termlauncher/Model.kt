@@ -56,6 +56,21 @@ data class Theme(
     }
 }
 
+/** Aspetto dell'elenco "tutte le app", quando è separato da quello della home. Font e colori restano del tema. */
+@Serializable
+data class ListStyle(
+    val size: Int = 18,
+    val spacing: Int = 8,
+    val align: Align = Align.LEFT,
+    val letterCase: LetterCase = LetterCase.LOWER,
+    val prefix: String = "",
+    val weight: Int = 400,
+) {
+    constructor(t: Theme) : this(t.size, t.spacing, t.align, t.letterCase, t.prefix, t.weight)
+
+    fun on(t: Theme) = t.copy(size = size, spacing = spacing, align = align, letterCase = letterCase, prefix = prefix, weight = weight)
+}
+
 val FONTS = listOf("monospace", "system", "sans-serif", "serif", "file")
 
 val WEIGHTS = listOf(300, 400, 500, 700)
@@ -89,14 +104,58 @@ fun isHexColor(s: String) = Regex("#[0-9a-fA-F]{6}").matches(s)
 @Serializable
 data class Block(val type: BlockType, val on: Boolean = true)
 
-/** Una riga della home: un'app (app != null) oppure una cartella (folder != null). */
+/** Collegamento aggiunto da un'altra app, per esempio una pagina web dal browser. */
+@Serializable
+data class Pin(val pkg: String, val id: String, val user: Long)
+
+const val MAX_GAP = 400
+const val MAX_SHIFT = 240
+val WIDGET_HEIGHTS = 40..600
+
+/** Una riga della home. È valorizzato uno solo fra [app], [folder], [link], [pin] e [widget]. */
 @Serializable
 data class HomeEntry(
     val app: String? = null,
     val folder: String? = null,
     val apps: List<String> = emptyList(),
     val open: Boolean = true,
-)
+    val link: String? = null,
+    val pin: Pin? = null,
+    val widget: Int? = null,
+    /** Nome di [link] e [pin]. */
+    val name: String = "",
+    /** Altezza del widget in dp. */
+    val height: Int = 120,
+    /** Spazio in più sopra la riga, in dp. */
+    val gap: Int = 0,
+    /** Distanza dal lato a cui la riga è allineata, in dp. */
+    val shift: Int = 0,
+    /** null: come il resto della home. */
+    val align: Align? = null,
+    /** In fondo allo schermo, separata dalle altre. */
+    val end: Boolean = false,
+) {
+    val id: String
+        get() = when {
+            app != null -> app
+            folder != null -> "~$folder"
+            link != null -> "link:$link"
+            pin != null -> "pin:${pin.pkg}/${pin.id}#${pin.user}"
+            else -> "widget:$widget"
+        }
+
+    fun sanitized() = copy(
+        height = height.coerceIn(WIDGET_HEIGHTS), gap = gap.coerceIn(0, MAX_GAP), shift = shift.coerceIn(0, MAX_SHIFT),
+    )
+}
+
+/** Completa un indirizzo web scritto a mano; null se non è valido. */
+fun webAddress(s: String): String? {
+    val url = if ("://" in s) s.trim() else "https://" + s.trim()
+    return url.takeIf { Regex("https?://[^\\s/?#]+\\S*", RegexOption.IGNORE_CASE).matches(it) }
+}
+
+fun hostOf(url: String) = url.substringAfter("://").substringBefore('/').substringBefore('?').substringBefore('#').removePrefix("www.")
 
 @Serializable
 data class City(val name: String, val lat: Double, val lon: Double)
@@ -134,14 +193,26 @@ data class Config(
     val notifCount: Boolean = false,
     val notifSection: Boolean = false,
     val notifPanel: Boolean = false,
+    /** null: come nella home. */
+    val notifCountList: Boolean? = null,
+    /** null: l'elenco delle app ha lo stesso aspetto della home. */
+    val list: ListStyle? = null,
+    val letterBar: Boolean = true,
+    /** Controlla una volta al giorno se su GitHub c'è una versione nuova. */
+    val updateCheck: Boolean = false,
 ) {
+    val listTheme get() = list?.on(theme) ?: theme
+    val listCount get() = notifCountList ?: notifCount
+
     fun sanitized(): Config {
         val known = blocks.distinctBy { it.type }
         return copy(
             theme = theme.sanitized(),
             themes = themes.mapValues { it.value.sanitized() },
             blocks = known + DEFAULT_BLOCKS.filter { d -> known.none { it.type == d.type } },
-            home = home.filter { (it.app == null) != (it.folder == null) },
+            home = home.filter { e -> listOfNotNull(e.app, e.folder, e.link, e.pin, e.widget).size == 1 && (e.link == null || webAddress(e.link) == e.link) }
+                .distinctBy { it.id }.map { it.sanitized() },
+            list = list?.let { ListStyle(it.on(theme).sanitized()) },
             searchUrl = if (isSearchUrl(searchUrl)) searchUrl else GOOGLE,
         )
     }
@@ -176,14 +247,29 @@ data class Config(
         }
     }
 
-    /** Sposta un'app all'interno del suo livello (home o cartella). */
-    fun moveApp(key: String, delta: Int): Config {
-        val i = home.indexOfFirst { it.app == key }
-        if (i >= 0) return copy(home = home.moved(i, delta))
-        return copy(home = home.map { if (key in it.apps) it.copy(apps = it.apps.moved(it.apps.indexOf(key), delta)) else it })
+    fun entry(id: String) = home.firstOrNull { it.id == id }
+
+    fun editEntry(id: String, change: (HomeEntry) -> HomeEntry) =
+        copy(home = home.map { if (it.id == id) change(it).sanitized() else it })
+
+    fun addEntry(e: HomeEntry) = if (entry(e.id) != null) this else copy(home = home + e)
+
+    fun removeEntry(id: String) = copy(home = home.filter { it.id != id })
+
+    /** Scambia la riga con la vicina dello stesso gruppo: quelle in fondo allo schermo si ordinano fra loro. */
+    fun moveEntry(id: String, delta: Int): Config {
+        val from = home.indexOfFirst { it.id == id }
+        if (from < 0) return this
+        val to = generateSequence(from + delta) { it + delta }.takeWhile { it in home.indices }
+            .firstOrNull { home[it].end == home[from].end } ?: return this
+        return copy(home = home.moved(from, to - from))
     }
 
-    fun moveFolder(name: String, delta: Int) = copy(home = home.moved(home.indexOfFirst { it.folder == name }, delta))
+    /** Sposta un'app all'interno del suo livello (home o cartella). */
+    fun moveApp(key: String, delta: Int): Config {
+        if (home.any { it.app == key }) return moveEntry(key, delta)
+        return copy(home = home.map { if (key in it.apps) it.copy(apps = it.apps.moved(it.apps.indexOf(key), delta)) else it })
+    }
 
     fun toggleFolder(name: String) = copy(home = home.map { if (it.folder == name) it.copy(open = !it.open) else it })
 

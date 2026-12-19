@@ -62,6 +62,11 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
     var userFont by mutableStateOf(loadFont(fontFile))
         private set
 
+    val widgets = Widgets(app)
+
+    /** Collegamento che un'altra app chiede di mettere nella home, in attesa di conferma. */
+    var pinRequest by mutableStateOf<LauncherApps.PinItemRequest?>(null)
+
     var isDefault by mutableStateOf(false)
         private set
 
@@ -93,6 +98,10 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
         override fun onPackageRemoved(packageName: String, user: UserHandle) {
             installed.filter { it.component.packageName == packageName && it.user == user }
                 .forEach { gone -> update { it.removeFromHome(gone.key) } }
+            val serial = users.getSerialNumberForUser(user)
+            if (config.home.any { it.pin?.pkg == packageName && it.pin.user == serial }) {
+                update { c -> c.copy(home = c.home.filter { it.pin?.pkg != packageName || it.pin.user != serial }) }
+            }
             reload()
         }
         override fun onPackageAdded(packageName: String, user: UserHandle) = reload()
@@ -145,6 +154,9 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
     /** Numero da mostrare accanto al nome, 0 se l'opzione è spenta. */
     fun badge(a: AppItem) = if (config.notifCount) count(a) else 0
 
+    /** Come [badge], per l'elenco di tutte le app. */
+    fun listBadge(a: AppItem) = if (config.listCount) count(a) else 0
+
     /** App con notifiche, dalla più recente. */
     val noted by derivedStateOf {
         groupRecent(Notes.items, { it.app }, { it.time }).flatMap { (app, _) ->
@@ -182,6 +194,77 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
     fun open(a: AppItem) {
         runCatching { launcherApps.startMainActivity(a.component, a.user, null, null) }
             .onFailure { toast("impossibile aprire ${a.label}") }
+    }
+
+    /** Apre un link o un collegamento della home. */
+    fun open(e: HomeEntry) {
+        if (e.link != null) return start(Intent(Intent.ACTION_VIEW, Uri.parse(e.link)))
+        val pin = e.pin ?: return
+        runCatching { launcherApps.startShortcut(pin.pkg, pin.id, null, null, users.getUserForSerialNumber(pin.user)!!) }
+            .onFailure { toast("impossibile aprire ${e.name}") }
+    }
+
+    fun addWidget(id: Int) {
+        val info = widgets.info(id)
+        val min = ((info?.minHeight ?: 0) / app.resources.displayMetrics.density).toInt()
+        // Da Android 12 il widget indica anche quante righe della griglia vorrebbe, di circa 80 dp l'una.
+        val cells = if (Build.VERSION.SDK_INT >= 31) info?.targetCellHeight ?: 0 else 0
+        update { it.addEntry(HomeEntry(widget = id, height = maxOf(min, cells * 80, 80)).sanitized()) }
+        homePresses++ // torna alla home, dove si vede il widget
+    }
+
+    fun acceptPin() {
+        val request = pinRequest ?: return
+        pinRequest = null
+        val s = request.shortcutInfo ?: return
+        if (!runCatching { request.accept() }.getOrDefault(false)) return toast("collegamento non aggiunto")
+        val pin = Pin(s.`package`, s.id, users.getSerialNumberForUser(s.userHandle))
+        update { it.addEntry(HomeEntry(pin = pin, name = s.shortLabel?.toString().orEmpty().ifBlank { s.id })) }
+    }
+
+    /** Toglie dalla home un link, un collegamento o un widget. */
+    fun remove(e: HomeEntry) {
+        update { it.removeEntry(e.id) }
+        e.widget?.let(widgets::deleteAppWidgetId)
+        e.pin?.let { p ->
+            val left = config.home.mapNotNull { it.pin }.filter { it.pkg == p.pkg && it.user == p.user }.map { it.id }
+            runCatching { launcherApps.pinShortcuts(p.pkg, left, users.getUserForSerialNumber(p.user)!!) }
+        }
+    }
+
+    // --- aggiornamenti
+
+    /** Ultima versione pubblicata, se è più nuova di quella installata. */
+    var release by mutableStateOf(newer(prefs.getString("release", null)))
+        private set
+    private var releaseJob: Job? = null
+
+    /** Segno accanto alle impostazioni quando c'è una versione nuova. */
+    val updateMark get() = if (config.updateCheck && release != null) " [*]" else ""
+
+    private fun newer(tag: String?) = tag?.takeIf { isNewer(it, BuildConfig.VERSION_NAME) }
+
+    fun openRelease() = start(Intent(Intent.ACTION_VIEW, Uri.parse(RELEASES)))
+
+    /** Automatico una volta al giorno se l'opzione è attiva; [manual] controlla subito e dice com'è andata. */
+    fun checkRelease(manual: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (releaseJob?.isActive == true) return
+        if (!manual && (!config.updateCheck || now - prefs.getLong("releaseAt", 0) in 0 until UPDATE_INTERVAL)) return
+        releaseJob = viewModelScope.launch {
+            try {
+                val tag = latestRelease()
+                release = newer(tag)
+                prefs.edit().putString("release", tag).putLong("releaseAt", now).apply()
+                if (manual) toast(release?.let { "versione ${it.removePrefix("v")} disponibile" } ?: "hai già l'ultima versione")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Senza rete si riprova fra un'ora.
+                prefs.edit().putLong("releaseAt", now - UPDATE_INTERVAL + 3_600_000L).apply()
+                if (manual) toast("controllo non riuscito")
+            }
+        }
     }
 
     fun info(a: AppItem) {
@@ -266,7 +349,9 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
         val text = runCatching { app.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() } }.getOrNull()
         val new = text?.let { importInto(config, it) } ?: return toast("file non valido")
         // Un file importato non deve cambiare da solo lo sfondo del telefono.
-        update { new.copy(lockWallpaper = it.lockWallpaper) }
+        // I widget esistono solo sul telefono in cui sono stati aggiunti.
+        val mine = widgets.appWidgetIds.toSet()
+        update { new.copy(lockWallpaper = it.lockWallpaper, home = new.home.filter { e -> e.widget == null || e.widget in mine }) }
         weather = null
         refreshWeather(force = true)
         toast("importato")

@@ -86,9 +86,11 @@ suspend fun findCities(name: String): List<GeoResult> = parseCities(
     get("https://geocoding-api.open-meteo.com/v1/search?count=6&language=it&name=" + URLEncoder.encode(name, "UTF-8")),
 )
 
-private suspend fun get(url: String): String = withContext(Dispatchers.IO) {
+internal suspend fun get(url: String): String = withContext(Dispatchers.IO) {
     val c = URL(url).openConnection() as HttpURLConnection
     try {
+        // Senza questo Android invia modello e versione del telefono.
+        c.setRequestProperty("User-Agent", "term-launcher")
         c.connectTimeout = 10_000
         c.readTimeout = 10_000
         check(c.responseCode == 200) { "HTTP ${c.responseCode}" }

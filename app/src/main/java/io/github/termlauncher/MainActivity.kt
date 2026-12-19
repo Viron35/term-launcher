@@ -2,8 +2,11 @@ package io.github.termlauncher
 
 import android.annotation.SuppressLint
 import android.app.role.RoleManager
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
 import android.content.Context
 import android.content.Intent
+import android.content.pm.LauncherApps
 import android.graphics.Color as AndroidColor
 import android.graphics.Typeface
 import android.os.Build
@@ -47,6 +50,14 @@ sealed interface Sheet {
     data class Rename(val key: String) : Sheet
     data class Folder(val name: String) : Sheet
     data class RenameFolder(val name: String) : Sheet
+    /** Menu di un link, di un collegamento o di un widget. */
+    data class Entry(val id: String) : Sheet
+    data class RenameEntry(val id: String) : Sheet
+    data class Position(val id: String) : Sheet
+    data object NewLink : Sheet
+    data class LinkName(val url: String) : Sheet
+    data object PickWidget : Sheet
+    data object ConfirmPin : Sheet
     data object PickCity : Sheet
     data object LockAccess : Sheet
     data object NoteAccess : Sheet
@@ -75,9 +86,77 @@ class MainActivity : ComponentActivity() {
             .onFailure { openHomeSettings() }
     }
 
+    // --- widget: Android chiede il permesso, poi l'app del widget può mostrare le sue opzioni.
+
+    private var pendingWidget = AppWidgetManager.INVALID_APPWIDGET_ID
+
+    private fun addWidget(info: AppWidgetProviderInfo) {
+        val id = model.widgets.allocateAppWidgetId()
+        pendingWidget = id
+        if (model.widgets.manager.bindAppWidgetIdIfAllowed(id, info.profile, info.provider, null)) return configureWidget()
+        val ask = Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, info.provider)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE, info.profile)
+        runCatching { startActivityForResult(ask, BIND_WIDGET) }.onFailure { endWidget(false) }
+    }
+
+    private fun configureWidget() {
+        val info = model.widgets.info(pendingWidget) ?: return endWidget(false)
+        val optional = AppWidgetProviderInfo.WIDGET_FEATURE_CONFIGURATION_OPTIONAL or AppWidgetProviderInfo.WIDGET_FEATURE_RECONFIGURABLE
+        val skip = info.configure == null || (Build.VERSION.SDK_INT >= 31 && info.widgetFeatures and optional == optional)
+        if (skip) return endWidget(true)
+        runCatching { model.widgets.startAppWidgetConfigureActivityForResult(this, pendingWidget, 0, CONFIGURE_WIDGET, null) }
+            .onFailure { endWidget(false) }
+    }
+
+    private fun endWidget(ok: Boolean) {
+        val id = pendingWidget
+        pendingWidget = AppWidgetManager.INVALID_APPWIDGET_ID
+        if (ok) model.addWidget(id) else {
+            model.widgets.deleteAppWidgetId(id)
+            model.toast("widget non aggiunto")
+        }
+    }
+
+    @Deprecated("AppWidgetHost apre le opzioni dei widget solo con questo metodo")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (pendingWidget == AppWidgetManager.INVALID_APPWIDGET_ID) return
+        when (requestCode) {
+            BIND_WIDGET -> if (resultCode == RESULT_OK) configureWidget() else endWidget(false)
+            CONFIGURE_WIDGET -> endWidget(resultCode == RESULT_OK)
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt("widget", pendingWidget)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        runCatching { model.widgets.startListening() }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        runCatching { model.widgets.stopListening() }
+    }
+
+    private fun readPin(intent: Intent) {
+        if (intent.action != LauncherApps.ACTION_CONFIRM_PIN_SHORTCUT) return
+        val request = getSystemService(LauncherApps::class.java).getPinItemRequest(intent) ?: return
+        if (request.isValid && request.requestType == LauncherApps.PinItemRequest.REQUEST_TYPE_SHORTCUT) model.pinRequest = request
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { Root(model, ::setBars, ::openNotifications) { requestDefault(fromSettings = true) } }
+        pendingWidget = savedInstanceState?.getInt("widget") ?: AppWidgetManager.INVALID_APPWIDGET_ID
+        model.widgets.clean(model.config.home.mapNotNull { it.widget }.toSet() + pendingWidget)
+        if (savedInstanceState == null) readPin(intent)
+        setContent { Root(model, ::setBars, ::openNotifications, ::addWidget) { requestDefault(fromSettings = true) } }
         model.checkDefault()
         if (model.firstOpen() && !model.isDefault) requestDefault(fromSettings = false)
     }
@@ -85,6 +164,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.hasCategory(Intent.CATEGORY_HOME)) model.homePresses++
+        readPin(intent)
     }
 
     override fun onResume() {
@@ -92,6 +172,7 @@ class MainActivity : ComponentActivity() {
         model.checkNoteAccess()
         model.checkDefault()
         model.refreshWeather()
+        model.checkRelease()
     }
 
     private fun setBars(light: Boolean) {
@@ -108,6 +189,9 @@ class MainActivity : ComponentActivity() {
         }.onFailure { model.toast("notifiche non disponibili") }
     }
 }
+
+private const val BIND_WIDGET = 1
+private const val CONFIGURE_WIDGET = 2
 
 private fun typeface(context: Context, theme: Theme, user: Typeface?): Typeface {
     val base = when (theme.font) {
@@ -132,17 +216,23 @@ private fun systemFont(context: Context): Typeface {
 }
 
 @Composable
-fun Root(m: LauncherModel, setBars: (Boolean) -> Unit, openNotifications: () -> Unit, requestDefault: () -> Unit) {
+fun Root(
+    m: LauncherModel, setBars: (Boolean) -> Unit, openNotifications: () -> Unit, addWidget: (AppWidgetProviderInfo) -> Unit,
+    requestDefault: () -> Unit,
+) {
     val theme = m.config.theme
     val context = LocalContext.current
     val userFont = m.userFont
     val look = remember(theme, userFont, context) { Look(theme, FontFamily(typeface(context, theme, userFont))) }
+    val listTheme = m.config.listTheme
+    val listLook = remember(listTheme, userFont, context) { Look(listTheme, FontFamily(typeface(context, listTheme, userFont))) }
     val light = look.background.luminance() > 0.4f
     LaunchedEffect(light) { setBars(light) }
 
     var screen by remember { mutableStateOf(Screen.HOME) }
     var sheet by remember { mutableStateOf<Sheet?>(null) }
     LaunchedEffect(m.homePresses) { screen = Screen.HOME; sheet = null }
+    LaunchedEffect(m.pinRequest) { if (m.pinRequest != null) { screen = Screen.HOME; sheet = Sheet.ConfirmPin } }
     BackHandler { screen = Screen.HOME }
 
     CompositionLocalProvider(LocalLook provides look) {
@@ -150,10 +240,12 @@ fun Root(m: LauncherModel, setBars: (Boolean) -> Unit, openNotifications: () -> 
             when (screen) {
                 Screen.HOME -> Home(m, { screen = Screen.DRAWER }, { screen = Screen.SETTINGS }, openNotifications, { screen = Screen.NOTES }) { sheet = it }
                 Screen.NOTES -> NotesScreen(m, { screen = Screen.HOME }) { sheet = it }
-                Screen.DRAWER -> Drawer(m, { screen = Screen.HOME }, { screen = Screen.SETTINGS }) { sheet = it }
-                Screen.SETTINGS -> Settings(m, { screen = Screen.HOME }, requestDefault) { sheet = it }
+                Screen.DRAWER -> CompositionLocalProvider(LocalLook provides listLook) {
+                    Drawer(m, { screen = Screen.HOME }, { screen = Screen.SETTINGS }) { sheet = it }
+                }
+                Screen.SETTINGS -> Settings(m, listLook, { screen = Screen.HOME }, requestDefault) { sheet = it }
             }
         }
-        sheet?.let { Sheets(m, it) { next -> sheet = next } }
+        sheet?.let { Sheets(m, it, addWidget) { next -> sheet = next } }
     }
 }

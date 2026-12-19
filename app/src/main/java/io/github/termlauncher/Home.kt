@@ -110,8 +110,8 @@ fun Home(
                     )
                 }
                 .padding(vertical = 12.dp),
-            verticalArrangement = if (c.bottom) Arrangement.Bottom else Arrangement.Top,
         ) {
+            if (c.bottom) Spacer(Modifier.weight(1f))
             // Le righe informative consecutive (ora, data...) stanno sulla stessa riga.
             val groups = mutableListOf<MutableList<BlockType>>()
             for (b in c.blocks) {
@@ -135,13 +135,17 @@ fun Home(
                             TextLine(look.web(query.trim()), accent = true, onClick = go)
                         }
                     }
-                    BlockType.APPS -> Column { Gap(); HomeApps(m, show, launch) }
+                    BlockType.APPS -> Column { Gap(); HomeApps(m, false, show, launch) }
                     BlockType.DRAWER -> Column {
                         Gap()
                         TextLine(look.allApps, accent = true) { openDrawer() }
                     }
                     else -> FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = arrangement) { g.forEach { InfoItem(m, it) } }
                 }
+            }
+            if (!searching && c.blocks.any { it.type == BlockType.APPS && it.on }) {
+                if (!c.bottom) Spacer(Modifier.weight(1f))
+                HomeApps(m, true, show, launch)
             }
         }
     }
@@ -150,27 +154,43 @@ fun Home(
 @Composable
 private fun Gap() = Spacer(Modifier.height((8 + LocalLook.current.theme.spacing).dp))
 
+/** Le righe della home: quelle normali oppure, con [end], quelle tenute in fondo allo schermo. */
 @Composable
-private fun HomeApps(m: LauncherModel, show: (Sheet) -> Unit, launch: (AppItem) -> Unit) {
+private fun HomeApps(m: LauncherModel, end: Boolean, show: (Sheet) -> Unit, launch: (AppItem) -> Unit) {
     val look = LocalLook.current
-    val align = look.theme.align
-    if (m.config.home.isEmpty()) {
+    if (m.config.home.isEmpty() && !end) {
         Line(look.emptyHome, Modifier.fillMaxWidth())
     }
-    for (e in m.config.home) {
-        if (e.folder != null) key("~" + e.folder) {
-            TextLine(
-                look.folder(e.folder, e.open) + if (e.open) "" else badge(e.apps.mapNotNull { m.byKey[it] }.sumOf { m.badge(it) }), accent = true,
-                onLongClick = { show(Sheet.Folder(e.folder)) },
-            ) { m.update { it.toggleFolder(e.folder) } }
-            val indent = Modifier.padding(start = if (align == Align.LEFT) 20.dp else 0.dp, end = if (align == Align.RIGHT) 20.dp else 0.dp)
-            if (e.open) e.apps.mapNotNull { m.byKey[it] }.forEach { a ->
-                key(a.key) { AppLine(a, indent, m.badge(a), onLongClick = { show(Sheet.App(a.key)) }) { launch(a) } }
+    for (e in m.config.home) if (e.end == end) key(e.id) {
+        val side = e.align ?: look.theme.align
+        val place = Modifier.padding(top = e.gap.dp).indent(side, e.shift)
+        val menu = { show(Sheet.Entry(e.id)) }
+        val app = e.app?.let { m.byKey[it] }
+        when {
+            app != null -> AppLine(app, place, m.badge(app), side, onLongClick = { show(Sheet.App(app.key)) }) { launch(app) }
+            e.folder != null -> {
+                TextLine(
+                    look.folder(e.folder, e.open) + if (e.open) "" else badge(e.apps.mapNotNull { m.byKey[it] }.sumOf { m.badge(it) }),
+                    place, accent = true, align = side, onLongClick = { show(Sheet.Folder(e.folder)) },
+                ) { m.update { it.toggleFolder(e.folder) } }
+                if (e.open) e.apps.mapNotNull { m.byKey[it] }.forEach { a ->
+                    key(a.key) {
+                        AppLine(a, Modifier.indent(side, e.shift + 20), m.badge(a), side, onLongClick = { show(Sheet.App(a.key)) }) { launch(a) }
+                    }
+                }
             }
-        } else m.byKey[e.app]?.let { a ->
-            key(a.key) { AppLine(a, count = m.badge(a), onLongClick = { show(Sheet.App(a.key)) }) { launch(a) } }
+            e.link != null || e.pin != null ->
+                TextLine(look.theme.prefix + look.theme.format(e.name), place, align = side, onLongClick = menu) { m.open(e) }
+            e.widget != null -> WidgetBox(m, e.widget, e.height, Modifier.padding(top = e.gap.dp), menu)
         }
     }
+}
+
+/** Distanza dal lato a cui è allineata la riga; al centro non ha effetto. */
+private fun Modifier.indent(side: Align, dp: Int) = when (side) {
+    Align.LEFT -> padding(start = dp.dp)
+    Align.CENTER -> this
+    Align.RIGHT -> padding(end = dp.dp)
 }
 
 @Composable
@@ -274,7 +294,7 @@ fun Drawer(m: LauncherModel, close: () -> Unit, openSettings: () -> Unit, show: 
             canUp = { false }, canDown = { !list.canScrollBackward }, onUp = {}, onDown = close, ignoreRight = 48.dp,
         ),
     ) {
-        TextLine(look.settings, accent = true, onClick = openSettings)
+        TextLine(look.settings + m.updateMark, accent = true, onClick = openSettings)
         InputLine(query, { query = it }, look.filter, action = androidx.compose.ui.text.input.ImeAction.Go) {
             if (query.isNotBlank()) shown.firstOrNull()?.let(launch)
         }
@@ -286,9 +306,9 @@ fun Drawer(m: LauncherModel, close: () -> Unit, openSettings: () -> Unit, show: 
                     items(noted, key = { "#" + it.key }) { a -> AppLine(a, count = m.count(a), onLongClick = { show(Sheet.App(a.key)) }) { launch(a) } }
                     item(key = "#tutte") { Line(look.head("tutte le app"), Modifier.fillMaxWidth().padding(top = 12.dp), accent = true) }
                 }
-                items(shown, key = { it.key }) { a -> AppLine(a, count = m.badge(a), onLongClick = { show(Sheet.App(a.key)) }) { launch(a) } }
+                items(shown, key = { it.key }) { a -> AppLine(a, count = m.listBadge(a), onLongClick = { show(Sheet.App(a.key)) }) { launch(a) } }
             }
-            if (query.isBlank() && letters.size > 1) {
+            if (m.config.letterBar && query.isBlank() && letters.size > 1) {
                 Column(
                     Modifier.width(32.dp).fillMaxSize().systemGestureExclusion().pointerInput(letters, offset) {
                         awaitEachGesture {

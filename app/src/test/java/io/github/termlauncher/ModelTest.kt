@@ -84,7 +84,50 @@ class ModelTest {
 
     @Test fun `le nuove opzioni sono spente per chi aggiorna`() {
         val c = decodeConfig("{}")
-        assertEquals(listOf(false, false, false, false, false), listOf(c.doubleTapLock, c.lockWallpaper, c.notifCount, c.notifSection, c.notifPanel))
+        assertEquals(List(7) { false }, listOf(c.doubleTapLock, c.lockWallpaper, c.notifCount, c.notifSection, c.notifPanel, c.listCount, c.updateCheck))
+        assertNull(c.list)
+    }
+
+    @Test fun `le righe in fondo si ordinano solo fra loro`() {
+        val c = Config().place("a", null).place("b", null).place("c", null).place("d", null)
+            .editEntry("b") { it.copy(end = true) }.editEntry("d") { it.copy(end = true) }
+        fun order(x: Config) = x.home.partition { !it.end }.toList().map { g -> g.map { it.app } }
+        assertEquals(listOf(listOf("a", "c"), listOf("b", "d")), order(c))
+        assertEquals(listOf(listOf("c", "a"), listOf("b", "d")), order(c.moveEntry("a", 1)))
+        assertEquals(listOf(listOf("a", "c"), listOf("d", "b")), order(c.moveEntry("d", -1)))
+        assertEquals(c, c.moveEntry("c", 1))
+        assertEquals(c, c.moveEntry("boh", 1))
+    }
+
+    @Test fun `righe non valide, doppie o con misure assurde`() {
+        val link = HomeEntry(link = "https://a.it", name = "a")
+        val c = Config(home = listOf(link, link, HomeEntry(), HomeEntry(app = "x", widget = 1), HomeEntry(link = "javascript:alert(1)"), HomeEntry(widget = 0, height = 9999, gap = -5, shift = 9999)))
+        assertEquals(listOf(link, HomeEntry(widget = 0, height = 600, gap = 0, shift = MAX_SHIFT)), c.sanitized().home)
+        assertEquals(c.sanitized(), c.sanitized().addEntry(link))
+    }
+
+    @Test fun `indirizzi web`() {
+        assertEquals("https://esempio.it/a?b=c", webAddress(" esempio.it/a?b=c "))
+        assertEquals("http://esempio.it", webAddress("http://esempio.it"))
+        listOf("", "https://", "file:///etc", "intent://x", "due parole").forEach { assertNull(it, webAddress(it)) }
+        assertEquals("esempio.it", hostOf("https://www.esempio.it/a?b=c"))
+    }
+
+    @Test fun `elenco con aspetto separato`() {
+        val c = Config(theme = Theme(size = 20), notifCount = true)
+        assertEquals(c.theme, c.listTheme)
+        assertEquals(true, c.listCount)
+        val own = c.copy(list = ListStyle(c.theme).copy(size = 99), notifCountList = false).sanitized()
+        assertEquals(40, own.listTheme.size)
+        assertEquals(20, own.theme.size)
+        assertEquals(false, own.listCount)
+        assertEquals(c.theme.text, own.listTheme.text)
+    }
+
+    @Test fun `versioni nuove`() {
+        listOf("v0.3.1", "0.10.0", "v1.0").forEach { assertEquals(it, true, isNewer(it, "0.3.0")) }
+        listOf("v0.3.0", "v0.2.9", "0.3", "boh", "v1.0-beta", "").forEach { assertEquals(it, false, isNewer(it, "0.3.0")) }
+        assertEquals("v0.3.0", parseRelease("""{"tag_name":"v0.3.0","id":1}"""))
     }
 
     @Test fun `i blocchi mancanti vengono ripristinati`() {

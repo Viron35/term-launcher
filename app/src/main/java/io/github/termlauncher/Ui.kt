@@ -18,6 +18,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,6 +38,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
@@ -52,19 +54,22 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogWindowProvider
 import kotlin.math.abs
 
 fun color(hex: String) = Color(0xFF000000 or hex.drop(1).toLong(16))
+
+val Align.text get() = when (this) {
+    Align.LEFT -> TextAlign.Start
+    Align.CENTER -> TextAlign.Center
+    Align.RIGHT -> TextAlign.End
+}
 
 class Look(val theme: Theme, font: FontFamily) {
     val text = color(theme.text)
     val background = color(theme.background)
     val accent = color(theme.accent)
-    val textAlign = when (theme.align) {
-        Align.LEFT -> TextAlign.Start
-        Align.CENTER -> TextAlign.Center
-        Align.RIGHT -> TextAlign.End
-    }
+    val textAlign = theme.align.text
     val style = TextStyle(color = text, fontFamily = font, fontSize = theme.size.sp)
     val plain = theme.deco == Deco.PLAIN
 
@@ -127,24 +132,25 @@ fun Line(
 @Composable
 fun TextLine(
     text: String, modifier: Modifier = Modifier, accent: Boolean = false, maxLines: Int = Int.MAX_VALUE,
-    onLongClick: (() -> Unit)? = null, onClick: () -> Unit,
+    align: Align? = null, onLongClick: (() -> Unit)? = null, onClick: () -> Unit,
 ) {
-    val alignment = when (LocalLook.current.theme.align) {
+    val side = align ?: LocalLook.current.theme.align
+    val alignment = when (side) {
         Align.LEFT -> Alignment.CenterStart
         Align.CENTER -> Alignment.Center
         Align.RIGHT -> Alignment.CenterEnd
     }
     Box(modifier.fillMaxWidth(), contentAlignment = alignment) {
-        Line(text, accent = accent, maxLines = maxLines, onLongClick = onLongClick, onClick = onClick)
+        Line(text, accent = accent, align = side.text, maxLines = maxLines, onLongClick = onLongClick, onClick = onClick)
     }
 }
 
 fun badge(count: Int) = if (count > 0) " [$count]" else ""
 
 @Composable
-fun AppLine(a: AppItem, modifier: Modifier = Modifier, count: Int = 0, onLongClick: () -> Unit, onClick: () -> Unit) {
+fun AppLine(a: AppItem, modifier: Modifier = Modifier, count: Int = 0, align: Align? = null, onLongClick: () -> Unit, onClick: () -> Unit) {
     val t = LocalLook.current.theme
-    TextLine(t.prefix + t.format(a.label) + badge(count), modifier, onLongClick = onLongClick, onClick = onClick)
+    TextLine(t.prefix + t.format(a.label) + badge(count), modifier, align = align, onLongClick = onLongClick, onClick = onClick)
 }
 
 /** Mostra "> " davanti al testo digitato, senza farlo entrare nel valore. */
@@ -182,10 +188,13 @@ fun InputLine(
     )
 }
 
+/** Con [gravity] il riquadro sta in alto o in basso e lascia vedere la home mentre la si modifica. */
 @Composable
-fun Panel(title: String, onDismiss: () -> Unit, content: @Composable () -> Unit) {
+fun Panel(title: String, onDismiss: () -> Unit, gravity: Int? = null, content: @Composable () -> Unit) {
     val look = LocalLook.current
     Dialog(onDismiss) {
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        if (gravity != null) SideEffect { window?.setGravity(gravity); window?.setDimAmount(0f) }
         Column(
             Modifier.fillMaxWidth().heightIn(max = 560.dp).frame(look, 22.dp)
                 .verticalScroll(rememberScrollState()).padding(16.dp),
@@ -242,7 +251,7 @@ fun Modifier.edgeSwipe(
             val downOk = mayDown()
             while (true) {
                 val c = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == first.id } ?: break
-                if (!c.pressed) break
+                if (!c.pressed || WidgetView.scrolling) break
                 val d = c.position - first.position
                 if (abs(d.y) > limit && abs(d.y) > 2 * abs(d.x)) {
                     if (d.y < 0 && upOk) up() else if (d.y > 0 && downOk) down()
