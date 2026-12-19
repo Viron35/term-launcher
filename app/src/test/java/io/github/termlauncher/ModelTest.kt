@@ -84,7 +84,7 @@ class ModelTest {
 
     @Test fun `le nuove opzioni sono spente per chi aggiorna`() {
         val c = decodeConfig("{}")
-        assertEquals(List(7) { false }, listOf(c.doubleTapLock, c.lockWallpaper, c.notifCount, c.notifSection, c.notifPanel, c.listCount, c.updateCheck))
+        assertEquals(List(8) { false }, listOf(c.doubleTapLock, c.lockWallpaper, c.notifCount, c.notifSection, c.notifPanel, c.listCount, c.updateCheck, c.hideStatusBar))
         assertNull(c.list)
     }
 
@@ -149,6 +149,14 @@ class ModelTest {
         listOf("v0.3.1", "0.10.0", "v1.0").forEach { assertEquals(it, true, isNewer(it, "0.3.0")) }
         listOf("v0.3.0", "v0.2.9", "0.3", "boh", "v1.0-beta", "").forEach { assertEquals(it, false, isNewer(it, "0.3.0")) }
         assertEquals("v0.3.0", parseRelease("""{"tag_name":"v0.3.0","id":1}"""))
+    }
+
+    @Test fun `dimensione di ora e data`() {
+        val t = Theme(size = 20, bigClock = true)
+        assertEquals(listOf(48, 20), listOf(t.timeSp, t.dateSp))
+        assertEquals(20, t.copy(bigClock = false).timeSp)
+        val own = t.copy(timeSize = 999, dateSize = 3).sanitized()
+        assertEquals(listOf(120, 10), listOf(own.timeSp, own.dateSp))
     }
 
     @Test fun `i blocchi mancanti vengono ripristinati`() {

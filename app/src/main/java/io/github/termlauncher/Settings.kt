@@ -90,7 +90,6 @@ fun Settings(m: LauncherModel, listLook: Look, close: () -> Unit, requestDefault
                         }
                         Row2("ripristina questo stile", "...") { m.update { it.resetStyle() } }
                         Row2("scritte e riquadri", if (look.plain) "semplici" else "da terminale") { m.theme { it.copy(deco = Deco.entries.after(it.deco)) } }
-                        Row2("ora grande", if (t.bigClock) "sì" else "no") { m.theme { it.copy(bigClock = !it.bigClock) } }
 
                         Head("colori")
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -119,6 +118,11 @@ fun Settings(m: LauncherModel, listLook: Look, close: () -> Unit, requestDefault
 
                         TextOptions(t) { m.theme(it) }
 
+                        Head("ora e data")
+                        Stepper("dimensione ora", t.timeSp) { d -> m.theme { it.copy(timeSize = it.timeSp + 2 * d).sanitized() } }
+                        Stepper("dimensione data", t.dateSp) { d -> m.theme { it.copy(dateSize = it.dateSp + 2 * d).sanitized() } }
+                        Row2("ora su una riga propria", yes(t.bigClock)) { m.theme { it.copy(bigClock = !it.bigClock, timeSize = it.timeSp) } }
+
                         Head("righe")
                         c.blocks.forEach { b ->
                             Row(Modifier.fillMaxWidth()) {
@@ -131,6 +135,7 @@ fun Settings(m: LauncherModel, listLook: Look, close: () -> Unit, requestDefault
                         }
                         Row2("contenuto", if (c.bottom) "in basso" else "in alto") { m.update { it.copy(bottom = !it.bottom) } }
 
+                        Row2("nascondi la barra di stato", yes(c.hideStatusBar)) { m.update { it.copy(hideStatusBar = !it.hideStatusBar) } }
                         Row2("doppio tocco blocca lo schermo", yes(c.doubleTapLock)) {
                             m.update { it.copy(doubleTapLock = !it.doubleTapLock) }
                             if (!c.doubleTapLock && !LockService.enabled) show(Sheet.LockAccess)
