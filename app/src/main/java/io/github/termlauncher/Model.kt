@@ -209,7 +209,7 @@ data class Config(
     /** Gli stili già usati, con le modifiche dell'utente. */
     val themes: Map<String, Theme> = emptyMap(),
     val doubleTapLock: Boolean = false,
-    /** Copia il colore di sfondo del tema sulla schermata di blocco. */
+    /** Copia il colore di sfondo del tema sulla schermata di blocco e sullo sfondo della home di Android. */
     val lockWallpaper: Boolean = false,
     /** Nasconde la barra di stato finché si è nel launcher. */
     val hideStatusBar: Boolean = false,

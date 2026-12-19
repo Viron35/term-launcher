@@ -120,13 +120,13 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
     fun update(change: (Config) -> Config) {
         val old = config
         config = change(old)
-        if (config.lockWallpaper && (!old.lockWallpaper || old.theme.background != config.theme.background)) setLockWallpaper()
+        if (config.lockWallpaper && (!old.lockWallpaper || old.theme.background != config.theme.background)) setWallpaper()
         prefs.edit().putString("config", json.encodeToString(Config.serializer(), config)).apply()
     }
 
     private var wallpaperJob: Job? = null
 
-    private fun setLockWallpaper() {
+    private fun setWallpaper() {
         wallpaperJob?.cancel()
         wallpaperJob = viewModelScope.launch {
             delay(600) // provando più colori di fila si applica solo l'ultimo
@@ -135,10 +135,11 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
                 runCatching {
                     val screen = app.resources.displayMetrics
                     val image = Bitmap.createBitmap(screen.widthPixels, screen.heightPixels, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }
-                    WallpaperManager.getInstance(app).setBitmap(image, null, false, WallpaperManager.FLAG_LOCK) != 0
+                    // Quello della home si vede, sfocato, dietro le app aperte.
+                    WallpaperManager.getInstance(app).setBitmap(image, null, false, WallpaperManager.FLAG_LOCK or WallpaperManager.FLAG_SYSTEM) != 0
                 }.getOrDefault(false)
             }
-            if (!ok) toast("sfondo della schermata di blocco non modificato")
+            if (!ok) toast("sfondo non modificato")
         }
     }
 

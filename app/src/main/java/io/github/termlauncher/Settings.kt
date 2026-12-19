@@ -140,7 +140,7 @@ fun Settings(m: LauncherModel, listLook: Look, close: () -> Unit, requestDefault
                             m.update { it.copy(doubleTapLock = !it.doubleTapLock) }
                             if (!c.doubleTapLock && !LockService.enabled) show(Sheet.LockAccess)
                         }
-                        Row2("sfondo del blocco come il tema", yes(c.lockWallpaper)) {
+                        Row2("sfondo del telefono come il tema", yes(c.lockWallpaper)) {
                             if (c.lockWallpaper) m.update { it.copy(lockWallpaper = false) } else show(Sheet.LockWallpaper)
                         }
                     }

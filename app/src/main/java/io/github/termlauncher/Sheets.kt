@@ -134,8 +134,8 @@ fun Sheets(m: LauncherModel, sheet: Sheet, go: (Sheet?) -> Unit) {
             MenuLine("apri le impostazioni") { close(); m.start(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
             Restricted(m, close)
         }
-        Sheet.LockWallpaper -> Panel("sfondo della schermata di blocco", close) {
-            Line("Lo sfondo attuale verrà sostituito dal colore del tema. Android non permette di salvarlo: per riaverlo dovrai reimpostarlo a mano.", align = TextAlign.Start)
+        Sheet.LockWallpaper -> Panel("sfondo del telefono", close) {
+            Line("Gli sfondi attuali della schermata di blocco e della home verranno sostituiti dal colore del tema, che si vedrà anche dietro le app aperte. Android non permette di salvarli: per riaverli dovrai reimpostarli a mano.", align = TextAlign.Start)
             MenuLine("sostituisci") { m.update { it.copy(lockWallpaper = true) }; close() }
             MenuLine("annulla", close)
         }
