@@ -190,7 +190,7 @@ fun NotesScreen(m: LauncherModel, close: () -> Unit, show: (Sheet) -> Unit) {
                 }
             }
         }
-        if (groups.isNotEmpty()) Line(look.ui("tocca per aprire, tieni premuto per cancellare"), Modifier.fillMaxWidth().padding(bottom = 8.dp), accent = true, scale = 0.7f)
+        if (groups.isNotEmpty()) Tip("Tocca per aprire, tieni premuto per cancellare.", align = look.textAlign)
     }
 }
 

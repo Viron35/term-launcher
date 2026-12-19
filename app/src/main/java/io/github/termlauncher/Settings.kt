@@ -35,9 +35,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private class Ask(val title: String, val initial: String, val swatches: Boolean = false, val ok: (String) -> Boolean)
+private class Ask(val title: String, val initial: String, val tip: String? = null, val swatches: Boolean = false, val ok: (String) -> Boolean)
 
-private enum class Page(val title: String) {
+enum class Page(val title: String) {
     LOOK("stile, colori e font"), HOME("home"), LIST("tutte le app"), NOTES("notifiche"), WEB("meteo e ricerca"), SYSTEM("sistema, file e aggiornamenti")
 }
 
@@ -49,14 +49,15 @@ internal fun yes(on: Boolean) = if (on) "sì" else "no"
 
 private val PREFIXES = listOf("", "> ", "$ ", "./", "- ")
 
+/** Con [start] si apre una pagina precisa e "indietro" esce subito dalle impostazioni. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun Settings(m: LauncherModel, listLook: Look, close: () -> Unit, requestDefault: () -> Unit, show: (Sheet) -> Unit) {
+fun Settings(m: LauncherModel, listLook: Look, start: Page?, close: () -> Unit, requestDefault: () -> Unit, show: (Sheet) -> Unit) {
     val look = LocalLook.current
     val c = m.config
     val t = c.theme
-    var page by remember { mutableStateOf<Page?>(null) }
-    val back = { if (page == null) close() else page = null }
+    var page by remember { mutableStateOf(start) }
+    val back = { if (page == start) close() else page = null }
     BackHandler(onBack = back)
     var ask by remember { mutableStateOf<Ask?>(null) }
     val exportTheme = rememberLauncherForActivityResult(CreateDocument("application/json")) { it?.let { u -> m.export(u, true) } }
@@ -67,7 +68,7 @@ fun Settings(m: LauncherModel, listLook: Look, close: () -> Unit, requestDefault
         if (ok) m.setAutoLocation(true) else m.toast("permesso di posizione negato")
     }
     fun askColor(name: String, value: String, set: (Theme, String) -> Theme) {
-        ask = Ask("$name (#RRGGBB)", value, swatches = true) { v ->
+        ask = Ask(name, value, "Scrivi un codice #RRGGBB o tocca un colore.", swatches = true) { v ->
             isHexColor(v).also { if (it) m.theme { th -> set(th, v.uppercase()) } else m.toast("colore non valido") }
         }
     }
@@ -114,7 +115,7 @@ fun Settings(m: LauncherModel, listLook: Look, close: () -> Unit, requestDefault
                     Page.HOME -> {
                         Row2("aggiungi un collegamento web", "+") { show(Sheet.NewLink) }
                         Row2("aggiungi un widget", "+") { show(Sheet.PickWidget) }
-                        Line(look.ui("per spostare una riga tienila premuta nella home: posizione e spazi"), Modifier.padding(vertical = 4.dp), align = TextAlign.Start)
+                        Tip("Per spostare una riga tienila premuta nella home e scegli \"posizione e spazi\".")
 
                         TextOptions(t) { m.theme(it) }
 
@@ -153,7 +154,8 @@ fun Settings(m: LauncherModel, listLook: Look, close: () -> Unit, requestDefault
 
                         val hidden = m.apps.filter { it.key in c.hidden }
                         if (hidden.isNotEmpty()) {
-                            Head("app nascoste (tocca per mostrare)")
+                            Head("app nascoste")
+                            Tip("Tocca un'app per farla ricomparire nell'elenco.")
                             hidden.forEach { a -> Row2(a.label, "mostra") { m.update { it.copy(hidden = it.hidden - a.key) } } }
                         }
                     }
@@ -171,7 +173,8 @@ fun Settings(m: LauncherModel, listLook: Look, close: () -> Unit, requestDefault
                         Row2("posizione automatica", if (c.autoLocation) "sì" else "no") {
                             if (c.autoLocation) m.setAutoLocation(false) else location.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
                         }
-                        Row2("app da aprire", c.weatherApp?.let { m.byKey[it]?.label } ?: "da scegliere") { show(Sheet.PickWeatherApp) }
+                        Row2("app da aprire", c.weatherApp?.let { m.byKey[it]?.label } ?: "nessuna") { show(Sheet.PickWeatherApp) }
+                        Tip("È l'app che si apre toccando il meteo nella home. Senza, si apre questa pagina. Dati: open-meteo.com.")
 
                         Head("ricerca web")
                         val engine = ENGINES.firstOrNull { it.second == c.searchUrl }
@@ -179,7 +182,7 @@ fun Settings(m: LauncherModel, listLook: Look, close: () -> Unit, requestDefault
                             m.update { it.copy(searchUrl = ENGINES.map { e -> e.second }.after(it.searchUrl)) }
                         }
                         Row2("indirizzo personalizzato", "...") {
-                            ask = Ask("indirizzo, con %s al posto della ricerca", c.searchUrl) { v ->
+                            ask = Ask("indirizzo del motore di ricerca", c.searchUrl, "Metti %s al posto delle parole cercate.") { v ->
                                 isSearchUrl(v).also { if (it) m.update { x -> x.copy(searchUrl = v) } else m.toast("serve un indirizzo http(s) con %s") }
                             }
                         }
@@ -201,7 +204,6 @@ fun Settings(m: LauncherModel, listLook: Look, close: () -> Unit, requestDefault
                         Row2("esporta tema", "json") { exportTheme.launch("term-launcher-tema.json") }
                         Row2("esporta tutto", "json") { exportAll.launch("term-launcher.json") }
                         Row2("importa", "json") { import.launch(arrayOf("*/*")) }
-                        Line(look.ui(if (look.plain) "dati meteo: open-meteo.com" else "# dati meteo: open-meteo.com"), Modifier.padding(vertical = 12.dp), align = TextAlign.Start)
                     }
                 }
             }
@@ -209,7 +211,7 @@ fun Settings(m: LauncherModel, listLook: Look, close: () -> Unit, requestDefault
     }
 
     ask?.let { a ->
-        Prompt(a.title, a.initial, { ask = null }, extra = {
+        Prompt(a.title, a.initial, { ask = null }, a.tip, extra = {
             if (a.swatches) FlowRow(
                 Modifier.padding(vertical = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -248,7 +250,7 @@ private fun TextOptions(t: Theme, set: ((Theme) -> Theme) -> Unit) {
     }
     Row2("prefisso", t.prefix.ifEmpty { "nessuno" }) { set { it.copy(prefix = PREFIXES.after(it.prefix)) } }
     Row2("prefisso personalizzato", "...") { custom = true }
-    if (custom) Prompt("prefisso (max 7 caratteri)", t.prefix.trim(), { custom = false }) { v ->
+    if (custom) Prompt("prefisso", t.prefix.trim(), { custom = false }, "Al massimo 7 caratteri. Lascia vuoto per toglierlo.") { v ->
         set { it.copy(prefix = if (v.isEmpty()) "" else v.take(7) + " ") }
         custom = false
     }

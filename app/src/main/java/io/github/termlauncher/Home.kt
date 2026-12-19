@@ -65,6 +65,7 @@ import java.util.Locale
 @Composable
 fun Home(
     m: LauncherModel, openDrawer: () -> Unit, openSettings: () -> Unit, openNotifications: () -> Unit, openNotes: () -> Unit,
+    openWeather: () -> Unit,
     show: (Sheet) -> Unit,
 ) {
     val look = LocalLook.current
@@ -123,7 +124,7 @@ fun Home(
             }
             for (g in groups) key(g.first()) {
                 when (g.first()) {
-                    BlockType.WEATHER -> WeatherLine(m, show)
+                    BlockType.WEATHER -> WeatherLine(m) { reset(); openWeather() }
                     BlockType.SEARCH -> Column {
                         val go = { val q = query.trim(); if (q.isNotEmpty()) { reset(); m.searchWeb(q) } }
                         Gap()
@@ -159,7 +160,7 @@ private fun Gap() = Spacer(Modifier.height((8 + LocalLook.current.theme.spacing)
 private fun HomeApps(m: LauncherModel, end: Boolean, show: (Sheet) -> Unit, launch: (AppItem) -> Unit) {
     val look = LocalLook.current
     if (m.config.home.isEmpty() && !end) {
-        Line(look.emptyHome, Modifier.fillMaxWidth())
+        Tip("Scorri verso l'alto e tieni premuta un'app per metterla qui.", align = look.textAlign)
     }
     for (e in m.config.home) if (e.end == end) key(e.id) {
         val side = e.align ?: look.theme.align
@@ -202,7 +203,7 @@ private fun Modifier.indent(side: Align, dp: Int) = when (side) {
 }
 
 @Composable
-private fun WeatherLine(m: LauncherModel, show: (Sheet) -> Unit) {
+private fun WeatherLine(m: LauncherModel, openWeather: () -> Unit) {
     val c = m.config
     val w = m.weather
     val configured = c.city != null || c.autoLocation
@@ -215,13 +216,9 @@ private fun WeatherLine(m: LauncherModel, show: (Sheet) -> Unit) {
         m.weatherFailed -> LocalLook.current.ui("meteo: non disponibile")
         else -> LocalLook.current.ui("meteo: ...")
     }
-    TextLine(text, onLongClick = { show(Sheet.PickCity) }) {
+    TextLine(text, onLongClick = openWeather) {
         val app = c.weatherApp?.let { m.byKey[it] }
-        when {
-            !configured -> show(Sheet.PickCity)
-            app != null -> m.open(app)
-            else -> show(Sheet.PickWeatherApp)
-        }
+        if (configured && app != null) m.open(app) else openWeather()
     }
 }
 
