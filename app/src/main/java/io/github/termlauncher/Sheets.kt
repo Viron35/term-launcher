@@ -18,6 +18,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -66,14 +67,15 @@ fun Sheets(m: LauncherModel, sheet: Sheet, go: (Sheet?) -> Unit) {
             if (name.isNotEmpty()) m.update { it.place(sheet.key, name) }
             close()
         }
-        is Sheet.Rename -> Prompt("nuovo nome (vuoto = originale)", m.byKey[sheet.key]?.label.orEmpty(), close) { name ->
+        is Sheet.Rename -> Prompt("nuovo nome", m.byKey[sheet.key]?.label.orEmpty(), close, "Lascia vuoto per rimettere il nome originale.") { name ->
             m.update { it.copy(names = if (name.isEmpty()) it.names - sheet.key else it.names + (sheet.key to name)) }
             close()
         }
         is Sheet.Folder -> Panel(LocalLook.current.folder(sheet.name), close) {
             MenuLine("posizione e spazi...") { go(Sheet.Position("~" + sheet.name)) }
             MenuLine("rinomina") { go(Sheet.RenameFolder(sheet.name)) }
-            MenuLine("elimina cartella (il contenuto resta)") { m.update { it.dissolveFolder(sheet.name) }; close() }
+            MenuLine("elimina cartella") { m.update { it.dissolveFolder(sheet.name) }; close() }
+            Tip("Eliminando la cartella, il contenuto resta nella home.")
         }
         is Sheet.RenameFolder -> Prompt("nome della cartella", sheet.name, close) { name ->
             m.update { it.renameFolder(sheet.name, name) }
@@ -122,24 +124,25 @@ fun Sheets(m: LauncherModel, sheet: Sheet, go: (Sheet?) -> Unit) {
         }
         Sheet.PickCity -> CityPrompt(m, close)
         Sheet.LockAccess -> Panel("blocco con doppio tocco", close) {
-            if (!LockService.supported) Line("Serve Android 9 o successivo.", align = TextAlign.Start)
+            if (!LockService.supported) Tip("Serve Android 9 o successivo.")
             else {
-                Line("Attiva \"term-launcher: blocca schermo\" nelle impostazioni di accessibilità. Il launcher lo usa solo per bloccare lo schermo.", align = TextAlign.Start)
+                Tip("Attiva \"term-launcher: blocca schermo\" nelle impostazioni di accessibilità. Il launcher lo usa solo per bloccare lo schermo.")
                 MenuLine("apri accessibilità") { close(); m.start(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                 Restricted(m, close)
             }
         }
         Sheet.NoteAccess -> Panel("accesso alle notifiche", close) {
-            Line("Il launcher potrà leggere tutte le notifiche. Restano solo in memoria: non vengono salvate né inviate.", align = TextAlign.Start)
+            Tip("Il launcher potrà leggere tutte le notifiche. Restano solo in memoria: non vengono salvate né inviate.")
             MenuLine("apri le impostazioni") { close(); m.start(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
             Restricted(m, close)
         }
-        Sheet.LockWallpaper -> Panel("sfondo della schermata di blocco", close) {
-            Line("Lo sfondo attuale verrà sostituito dal colore del tema. Android non permette di salvarlo: per riaverlo dovrai reimpostarlo a mano.", align = TextAlign.Start)
+        Sheet.LockWallpaper -> Panel("sfondo del telefono", close) {
+            Tip("Gli sfondi attuali della schermata di blocco e della home verranno sostituiti dal colore del tema, che si vedrà anche dietro le app aperte. Android non permette di salvarli: per riaverli dovrai reimpostarli a mano.")
             MenuLine("sostituisci") { m.update { it.copy(lockWallpaper = true) }; close() }
             MenuLine("annulla", close)
         }
-        Sheet.PickWeatherApp -> Panel("quale app apre il meteo?", close) {
+        Sheet.PickWeatherApp -> Panel("app da aprire con il meteo", close) {
+            MenuLine("nessuna") { m.update { it.copy(weatherApp = null) }; close() }
             m.visible.forEach { a -> MenuLine(a.label) { m.update { it.copy(weatherApp = a.key) }; close() } }
         }
     }
@@ -150,7 +153,7 @@ private fun PositionPanel(m: LauncherModel, e: HomeEntry, close: () -> Unit) {
     val edit = { change: (HomeEntry) -> HomeEntry -> m.update { it.editEntry(e.id, change) } }
     val side = e.align ?: m.config.theme.align
     Panel("posizione e spazi", close, if (e.end) Gravity.TOP else Gravity.BOTTOM) {
-        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Line(LocalLook.current.ui("sposta"), Modifier.weight(1f), align = TextAlign.Start)
             Key("↑") { m.update { it.moveEntry(e.id, -1) } }
             Key("↓") { m.update { it.moveEntry(e.id, 1) } }
@@ -181,7 +184,7 @@ private fun AddFromPanel(m: LauncherModel, a: AppItem, close: () -> Unit) {
     Panel("aggiungi alla home", close) {
         NeedDefault(m)
         actions?.forEach { s -> MenuLine(s.title) { close(); m.addShortcut(s) } }
-        if (m.isDefault && actions?.isEmpty() == true) Line(LocalLook.current.ui("questa app non ne offre"), align = TextAlign.Start)
+        if (m.isDefault && actions?.isEmpty() == true) Tip("Questa app non offre widget.")
     }
 }
 
@@ -197,7 +200,7 @@ private fun WidgetPanel(m: LauncherModel, close: () -> Unit) {
         groups?.forEach { (a, list) ->
             MenuLine(a.label) { open = if (open == a.key) null else a.key }
             if (open == a.key) list.forEach { s ->
-                Line(s.title, Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(start = 20.dp), accent = true, align = TextAlign.Start) { close(); m.addShortcut(s) }
+                Line(s.title, Modifier.fillMaxWidth().heightIn(min = LocalLook.current.rowHeight).padding(start = 20.dp), accent = true, align = TextAlign.Start) { close(); m.addShortcut(s) }
             }
         } ?: Line("...", align = TextAlign.Start)
     }
@@ -205,14 +208,14 @@ private fun WidgetPanel(m: LauncherModel, close: () -> Unit) {
 
 @Composable
 private fun NeedDefault(m: LauncherModel) {
-    if (!m.isDefault) Line(LocalLook.current.ui("per vedere i widget imposta term-launcher come launcher predefinito"), align = TextAlign.Start)
+    if (!m.isDefault) Tip("Per vedere i widget imposta term-launcher come launcher predefinito.")
 }
 
 /** Da Android 13 le app installate da un file hanno questi permessi bloccati finché l'utente non li sblocca. */
 @Composable
 private fun Restricted(m: LauncherModel, close: () -> Unit) {
     if (Build.VERSION.SDK_INT < 33) return
-    Line("Se la voce è bloccata: informazioni app, menu ⋮, \"Consenti impostazioni con limitazioni\".", align = TextAlign.Start)
+    Tip("Se la voce è bloccata: informazioni app, menu ⋮, \"Consenti impostazioni con limitazioni\".")
     MenuLine("informazioni app") { close(); m.start(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${BuildConfig.APPLICATION_ID}"))) }
 }
 

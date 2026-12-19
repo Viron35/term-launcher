@@ -21,6 +21,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.activity.viewModels
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -166,20 +167,24 @@ fun Root(m: LauncherModel, setBars: (Boolean) -> Unit, openNotifications: () -> 
     LaunchedEffect(window, m.config.hideStatusBar) { window?.statusBar(m.config.hideStatusBar) }
 
     var screen by remember { mutableStateOf(Screen.HOME) }
+    var settingsPage by remember { mutableStateOf<Page?>(null) }
+    val openSettings = { page: Page? -> settingsPage = page; screen = Screen.SETTINGS }
     var sheet by remember { mutableStateOf<Sheet?>(null) }
     LaunchedEffect(m.homePresses) { screen = Screen.HOME; sheet = null }
     LaunchedEffect(m.pinRequest) { if (m.pinRequest != null) { screen = Screen.HOME; sheet = Sheet.ConfirmPin } }
     BackHandler { screen = Screen.HOME }
 
-    CompositionLocalProvider(LocalLook provides look, LocalHideStatusBar provides m.config.hideStatusBar) {
+    CompositionLocalProvider(LocalLook provides look, LocalIndication provides PressGlow(look.accent), LocalHideStatusBar provides m.config.hideStatusBar) {
         Box(Modifier.fillMaxSize().background(look.background).safeDrawingPadding().padding(horizontal = 20.dp)) {
             when (screen) {
-                Screen.HOME -> Home(m, { screen = Screen.DRAWER }, { screen = Screen.SETTINGS }, openNotifications, { screen = Screen.NOTES }) { sheet = it }
+                Screen.HOME -> Home(
+                    m, { screen = Screen.DRAWER }, { openSettings(null) }, openNotifications, { screen = Screen.NOTES }, { openSettings(Page.WEB) },
+                ) { sheet = it }
                 Screen.NOTES -> NotesScreen(m, { screen = Screen.HOME }) { sheet = it }
                 Screen.DRAWER -> CompositionLocalProvider(LocalLook provides listLook) {
-                    Drawer(m, { screen = Screen.HOME }, { screen = Screen.SETTINGS }) { sheet = it }
+                    Drawer(m, { screen = Screen.HOME }, { openSettings(null) }) { sheet = it }
                 }
-                Screen.SETTINGS -> Settings(m, listLook, { screen = Screen.HOME }, requestDefault) { sheet = it }
+                Screen.SETTINGS -> Settings(m, listLook, settingsPage, { screen = Screen.HOME }, requestDefault) { sheet = it }
             }
         }
         sheet?.let { Sheets(m, it) { next -> sheet = next } }
