@@ -110,22 +110,21 @@ data class Pin(val pkg: String, val id: String, val user: Long)
 
 const val MAX_GAP = 400
 const val MAX_SHIFT = 240
-val WIDGET_HEIGHTS = 40..600
 
-/** Una riga della home. È valorizzato uno solo fra [app], [folder], [link], [pin] e [widget]. */
+/** Una riga della home. È valorizzato uno solo fra [app], [folder], [link] e [pin]. */
 @Serializable
 data class HomeEntry(
     val app: String? = null,
     val folder: String? = null,
+    /** Contenuto della cartella, in ordine: app e [id] delle righe in [extra]. */
     val apps: List<String> = emptyList(),
+    /** Link e collegamenti dentro la cartella. */
+    val extra: List<HomeEntry> = emptyList(),
     val open: Boolean = true,
     val link: String? = null,
     val pin: Pin? = null,
-    val widget: Int? = null,
     /** Nome di [link] e [pin]. */
     val name: String = "",
-    /** Altezza del widget in dp. */
-    val height: Int = 120,
     /** Spazio in più sopra la riga, in dp. */
     val gap: Int = 0,
     /** Distanza dal lato a cui la riga è allineata, in dp. */
@@ -140,13 +139,21 @@ data class HomeEntry(
             app != null -> app
             folder != null -> "~$folder"
             link != null -> "link:$link"
-            pin != null -> "pin:${pin.pkg}/${pin.id}#${pin.user}"
-            else -> "widget:$widget"
+            else -> "pin:${pin?.pkg}/${pin?.id}#${pin?.user}"
         }
 
-    fun sanitized() = copy(
-        height = height.coerceIn(WIDGET_HEIGHTS), gap = gap.coerceIn(0, MAX_GAP), shift = shift.coerceIn(0, MAX_SHIFT),
-    )
+    private val isExtra get() = link != null || pin != null
+
+    val isValid get() = listOfNotNull(app, folder, link, pin).size == 1 && (link == null || webAddress(link) == link)
+
+    fun sanitized(): HomeEntry {
+        val inside = extra.filter { it.isValid && it.isExtra && it.id in apps }.distinctBy { it.id }
+        val known = inside.map { it.id }.toSet()
+        return copy(
+            gap = gap.coerceIn(0, MAX_GAP), shift = shift.coerceIn(0, MAX_SHIFT), extra = inside,
+            apps = apps.distinct().filter { it in known || !(it.startsWith("link:") || it.startsWith("pin:")) },
+        )
+    }
 }
 
 /** Completa un indirizzo web scritto a mano; null se non è valido. */
@@ -210,8 +217,7 @@ data class Config(
             theme = theme.sanitized(),
             themes = themes.mapValues { it.value.sanitized() },
             blocks = known + DEFAULT_BLOCKS.filter { d -> known.none { it.type == d.type } },
-            home = home.filter { e -> listOfNotNull(e.app, e.folder, e.link, e.pin, e.widget).size == 1 && (e.link == null || webAddress(e.link) == e.link) }
-                .distinctBy { it.id }.map { it.sanitized() },
+            home = home.filter { it.isValid }.distinctBy { it.id }.map { it.sanitized() },
             list = list?.let { ListStyle(it.on(theme).sanitized()) },
             searchUrl = if (isSearchUrl(searchUrl)) searchUrl else GOOGLE,
         )
@@ -230,31 +236,38 @@ data class Config(
 
     fun toggleBlock(type: BlockType) = copy(blocks = blocks.map { if (it.type == type) it.copy(on = !it.on) else it })
 
-    fun isOnHome(key: String) = home.any { it.app == key || key in it.apps }
+    fun isOnHome(key: String) = home.any { it.id == key || key in it.apps }
 
+    fun inFolder(key: String) = home.any { key in it.apps }
+
+    /** Toglie un'app, un link o un collegamento dalla home o dalla sua cartella. */
     fun removeFromHome(key: String) = copy(
-        home = home.filter { it.app != key }.map { if (key in it.apps) it.copy(apps = it.apps - key) else it },
+        home = home.filter { it.id != key }
+            .map { e -> if (key in e.apps) e.copy(apps = e.apps - key, extra = e.extra.filter { it.id != key }) else e },
     )
 
-    /** Mette l'app nella home, o nella cartella indicata, togliendola da dov'era. */
+    /** Mette la riga nella home, o nella cartella indicata, togliendola da dov'era. */
     fun place(key: String, folder: String?): Config {
+        // Link e collegamenti portano con sé nome e indirizzo, ma non la posizione che avevano.
+        val extra = entry(key)?.takeIf { it.app == null }?.copy(gap = 0, shift = 0, align = null, end = false)
         val c = removeFromHome(key)
-        if (folder == null) return c.copy(home = c.home + HomeEntry(app = key))
-        return if (c.home.any { it.folder == folder }) {
-            c.copy(home = c.home.map { if (it.folder == folder) it.copy(apps = it.apps + key) else it })
-        } else {
-            c.copy(home = c.home + HomeEntry(folder = folder, apps = listOf(key)))
-        }
+        if (folder == null) return c.copy(home = c.home + (extra ?: HomeEntry(app = key)))
+        val target = c.home.firstOrNull { it.folder == folder }
+        val filled = (target ?: HomeEntry(folder = folder)).let { it.copy(apps = it.apps + key, extra = it.extra + listOfNotNull(extra)) }
+        return c.copy(home = if (target == null) c.home + filled else c.home.map { if (it === target) filled else it })
     }
 
-    fun entry(id: String) = home.firstOrNull { it.id == id }
+    /** Le righe della home e i link e collegamenti dentro le cartelle. */
+    val entries get() = home.flatMap { listOf(it) + it.extra }
 
-    fun editEntry(id: String, change: (HomeEntry) -> HomeEntry) =
-        copy(home = home.map { if (it.id == id) change(it).sanitized() else it })
+    fun entry(id: String) = entries.firstOrNull { it.id == id }
+
+    fun editEntry(id: String, change: (HomeEntry) -> HomeEntry): Config {
+        val edit = { e: HomeEntry -> if (e.id == id) change(e).sanitized() else e }
+        return copy(home = home.map { e -> edit(e).let { if (it.extra.isEmpty()) it else it.copy(extra = it.extra.map(edit)) } })
+    }
 
     fun addEntry(e: HomeEntry) = if (entry(e.id) != null) this else copy(home = home + e)
-
-    fun removeEntry(id: String) = copy(home = home.filter { it.id != id })
 
     /** Scambia la riga con la vicina dello stesso gruppo: quelle in fondo allo schermo si ordinano fra loro. */
     fun moveEntry(id: String, delta: Int): Config {
@@ -265,9 +278,9 @@ data class Config(
         return copy(home = home.moved(from, to - from))
     }
 
-    /** Sposta un'app all'interno del suo livello (home o cartella). */
+    /** Sposta una riga all'interno del suo livello (home o cartella). */
     fun moveApp(key: String, delta: Int): Config {
-        if (home.any { it.app == key }) return moveEntry(key, delta)
+        if (home.any { it.id == key }) return moveEntry(key, delta)
         return copy(home = home.map { if (key in it.apps) it.copy(apps = it.apps.moved(it.apps.indexOf(key), delta)) else it })
     }
 
@@ -279,7 +292,7 @@ data class Config(
 
     /** Elimina la cartella; le sue app restano nella home, al suo posto. */
     fun dissolveFolder(name: String) = copy(
-        home = home.flatMap { e -> if (e.folder == name) e.apps.map { HomeEntry(app = it) } else listOf(e) },
+        home = home.flatMap { e -> if (e.folder == name) e.apps.map { id -> e.extra.firstOrNull { it.id == id } ?: HomeEntry(app = id) } else listOf(e) },
     )
 }
 

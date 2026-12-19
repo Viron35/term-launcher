@@ -2,8 +2,6 @@ package io.github.termlauncher
 
 import android.annotation.SuppressLint
 import android.app.role.RoleManager
-import android.appwidget.AppWidgetManager
-import android.appwidget.AppWidgetProviderInfo
 import android.content.Context
 import android.content.Intent
 import android.content.pm.LauncherApps
@@ -50,14 +48,14 @@ sealed interface Sheet {
     data class Rename(val key: String) : Sheet
     data class Folder(val name: String) : Sheet
     data class RenameFolder(val name: String) : Sheet
-    /** Menu di un link, di un collegamento o di un widget. */
+    /** Menu di un link o di un collegamento. */
     data class Entry(val id: String) : Sheet
     data class RenameEntry(val id: String) : Sheet
     data class Position(val id: String) : Sheet
     data object NewLink : Sheet
     data class LinkName(val url: String) : Sheet
     data object PickWidget : Sheet
-    /** Azioni rapide e widget di un'app da mettere nella home. */
+    /** Azioni rapide di un'app da mettere nella home. */
     data class AddFrom(val key: String) : Sheet
     data object ConfirmPin : Sheet
     data object PickCity : Sheet
@@ -88,65 +86,6 @@ class MainActivity : ComponentActivity() {
             .onFailure { openHomeSettings() }
     }
 
-    // --- widget: Android chiede il permesso, poi l'app del widget può mostrare le sue opzioni.
-
-    private var pendingWidget = AppWidgetManager.INVALID_APPWIDGET_ID
-
-    private fun addWidget(info: AppWidgetProviderInfo) {
-        val id = model.widgets.allocateAppWidgetId()
-        pendingWidget = id
-        if (model.widgets.manager.bindAppWidgetIdIfAllowed(id, info.profile, info.provider, null)) return configureWidget()
-        val ask = Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
-            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
-            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, info.provider)
-            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE, info.profile)
-        runCatching { startActivityForResult(ask, BIND_WIDGET) }.onFailure { endWidget(false) }
-    }
-
-    private fun configureWidget() {
-        val info = model.widgets.info(pendingWidget) ?: return endWidget(false)
-        val optional = AppWidgetProviderInfo.WIDGET_FEATURE_CONFIGURATION_OPTIONAL or AppWidgetProviderInfo.WIDGET_FEATURE_RECONFIGURABLE
-        val skip = info.configure == null || (Build.VERSION.SDK_INT >= 31 && info.widgetFeatures and optional == optional)
-        if (skip) return endWidget(true)
-        runCatching { model.widgets.startAppWidgetConfigureActivityForResult(this, pendingWidget, 0, CONFIGURE_WIDGET, null) }
-            .onFailure { endWidget(false) }
-    }
-
-    private fun endWidget(ok: Boolean) {
-        val id = pendingWidget
-        pendingWidget = AppWidgetManager.INVALID_APPWIDGET_ID
-        if (ok) model.addWidget(id) else {
-            model.widgets.deleteAppWidgetId(id)
-            model.toast("widget non aggiunto")
-        }
-    }
-
-    @Deprecated("AppWidgetHost apre le opzioni dei widget solo con questo metodo")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        @Suppress("DEPRECATION")
-        super.onActivityResult(requestCode, resultCode, data)
-        if (pendingWidget == AppWidgetManager.INVALID_APPWIDGET_ID) return
-        when (requestCode) {
-            BIND_WIDGET -> if (resultCode == RESULT_OK) configureWidget() else endWidget(false)
-            CONFIGURE_WIDGET -> endWidget(resultCode == RESULT_OK)
-        }
-    }
-
-    override fun onSaveInstanceState(outState: Bundle) {
-        super.onSaveInstanceState(outState)
-        outState.putInt("widget", pendingWidget)
-    }
-
-    override fun onStart() {
-        super.onStart()
-        runCatching { model.widgets.startListening() }
-    }
-
-    override fun onStop() {
-        super.onStop()
-        runCatching { model.widgets.stopListening() }
-    }
-
     private fun readPin(intent: Intent) {
         if (intent.action != LauncherApps.ACTION_CONFIRM_PIN_SHORTCUT) return
         val request = getSystemService(LauncherApps::class.java).getPinItemRequest(intent) ?: return
@@ -155,10 +94,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        pendingWidget = savedInstanceState?.getInt("widget") ?: AppWidgetManager.INVALID_APPWIDGET_ID
-        model.widgets.clean(model.config.home.mapNotNull { it.widget }.toSet() + pendingWidget)
         if (savedInstanceState == null) readPin(intent)
-        setContent { Root(model, ::setBars, ::openNotifications, ::addWidget) { requestDefault(fromSettings = true) } }
+        setContent { Root(model, ::setBars, ::openNotifications) { requestDefault(fromSettings = true) } }
         model.checkDefault()
         if (model.firstOpen() && !model.isDefault) requestDefault(fromSettings = false)
     }
@@ -192,9 +129,6 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private const val BIND_WIDGET = 1
-private const val CONFIGURE_WIDGET = 2
-
 private fun typeface(context: Context, theme: Theme, user: Typeface?): Typeface {
     val base = when (theme.font) {
         "system" -> systemFont(context)
@@ -218,10 +152,7 @@ private fun systemFont(context: Context): Typeface {
 }
 
 @Composable
-fun Root(
-    m: LauncherModel, setBars: (Boolean) -> Unit, openNotifications: () -> Unit, addWidget: (AppWidgetProviderInfo) -> Unit,
-    requestDefault: () -> Unit,
-) {
+fun Root(m: LauncherModel, setBars: (Boolean) -> Unit, openNotifications: () -> Unit, requestDefault: () -> Unit) {
     val theme = m.config.theme
     val context = LocalContext.current
     val userFont = m.userFont
@@ -248,6 +179,6 @@ fun Root(
                 Screen.SETTINGS -> Settings(m, listLook, { screen = Screen.HOME }, requestDefault) { sheet = it }
             }
         }
-        sheet?.let { Sheets(m, it, addWidget) { next -> sheet = next } }
+        sheet?.let { Sheets(m, it) { next -> sheet = next } }
     }
 }

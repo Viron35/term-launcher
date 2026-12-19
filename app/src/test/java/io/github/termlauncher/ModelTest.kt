@@ -101,9 +101,30 @@ class ModelTest {
 
     @Test fun `righe non valide, doppie o con misure assurde`() {
         val link = HomeEntry(link = "https://a.it", name = "a")
-        val c = Config(home = listOf(link, link, HomeEntry(), HomeEntry(app = "x", widget = 1), HomeEntry(link = "javascript:alert(1)"), HomeEntry(widget = 0, height = 9999, gap = -5, shift = 9999)))
-        assertEquals(listOf(link, HomeEntry(widget = 0, height = 600, gap = 0, shift = MAX_SHIFT)), c.sanitized().home)
+        val c = Config(home = listOf(link, link, HomeEntry(), HomeEntry(app = "x", link = "https://b.it"), HomeEntry(link = "javascript:alert(1)"), HomeEntry(app = "y", gap = -5, shift = 9999)))
+        assertEquals(listOf(link, HomeEntry(app = "y", gap = 0, shift = MAX_SHIFT)), c.sanitized().home)
         assertEquals(c.sanitized(), c.sanitized().addEntry(link))
+    }
+
+    @Test fun `link e azioni rapide nelle cartelle`() {
+        val link = HomeEntry(link = "https://a.it", name = "a")
+        val pin = HomeEntry(pin = Pin("p", "nuovo", 0), name = "Aggiungi")
+        val c = base.addEntry(link.copy(gap = 8, end = true)).addEntry(pin).place(link.id, "social").place(pin.id, "social")
+        assertEquals(listOf(null, "social"), c.home.map { it.folder })
+        assertEquals(listOf("b", "c", link.id, pin.id), c.home[1].apps)
+        assertEquals(listOf(link, pin), c.home[1].extra)
+        assertEquals(c, c.addEntry(link))
+        assertEquals(c, c.sanitized())
+        assertEquals(c, importInto(Config(), json.encodeToString(ExportFile.serializer(), ExportFile(config = c))))
+        assertEquals("b", c.editEntry(link.id) { it.copy(name = "b") }.entry(link.id)?.name)
+        assertEquals(listOf("b", link.id, "c", pin.id), c.moveApp(link.id, -1).home[1].apps)
+        assertEquals(link, c.place(link.id, null).home.last())
+        assertEquals(listOf(pin), c.place(link.id, "altro").home[1].extra)
+        assertEquals(listOf(link), c.place(link.id, "altro").home[2].extra)
+        assertEquals(listOf("a", "b", "c", link.id, pin.id), c.dissolveFolder("social").home.map { it.id })
+        val gone = c.removeFromHome(link.id)
+        assertEquals(listOf(pin) to listOf("b", "c", pin.id), gone.home[1].extra to gone.home[1].apps)
+        assertEquals(listOf("b"), HomeEntry(folder = "f", apps = listOf("b", "link:x"), extra = listOf(HomeEntry(link = "x"))).sanitized().apps)
     }
 
     @Test fun `indirizzi web`() {

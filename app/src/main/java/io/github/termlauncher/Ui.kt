@@ -251,7 +251,7 @@ fun Modifier.edgeSwipe(
             val downOk = mayDown()
             while (true) {
                 val c = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == first.id } ?: break
-                if (!c.pressed || WidgetView.scrolling) break
+                if (!c.pressed) break
                 val d = c.position - first.position
                 if (abs(d.y) > limit && abs(d.y) > 2 * abs(d.x)) {
                     if (d.y < 0 && upOk) up() else if (d.y > 0 && downOk) down()

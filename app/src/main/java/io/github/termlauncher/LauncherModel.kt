@@ -65,8 +65,6 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
     var userFont by mutableStateOf(loadFont(fontFile))
         private set
 
-    val widgets = Widgets(app)
-
     /** Collegamento che un'altra app chiede di mettere nella home, in attesa di conferma. */
     var pinRequest by mutableStateOf<LauncherApps.PinItemRequest?>(null)
 
@@ -102,9 +100,8 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
             installed.filter { it.component.packageName == packageName && it.user == user }
                 .forEach { gone -> update { it.removeFromHome(gone.key) } }
             val serial = users.getSerialNumberForUser(user)
-            if (config.home.any { it.pin?.pkg == packageName && it.pin.user == serial }) {
-                update { c -> c.copy(home = c.home.filter { it.pin?.pkg != packageName || it.pin.user != serial }) }
-            }
+            config.entries.filter { it.pin?.pkg == packageName && it.pin.user == serial }
+                .forEach { gone -> update { it.removeFromHome(gone.id) } }
             reload()
         }
         override fun onPackageAdded(packageName: String, user: UserHandle) = reload()
@@ -222,7 +219,7 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
 
     private fun pinOf(s: ShortcutInfo) = Pin(s.`package`, s.id, users.getSerialNumberForUser(s.userHandle))
 
-    private fun pinned(p: Pin) = config.home.mapNotNull { it.pin }.filter { it.pkg == p.pkg && it.user == p.user }.map { it.id }
+    private fun pinned(p: Pin) = config.entries.mapNotNull { it.pin }.filter { it.pkg == p.pkg && it.user == p.user }.map { it.id }
 
     /** Mette nella home un'azione rapida, come riga di testo. */
     fun addShortcut(s: ShortcutInfo) {
@@ -235,15 +232,6 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
         homePresses++
     }
 
-    fun addWidget(id: Int) {
-        val info = widgets.info(id)
-        val min = ((info?.minHeight ?: 0) / app.resources.displayMetrics.density).toInt()
-        // Da Android 12 il widget indica anche quante righe della griglia vorrebbe, di circa 80 dp l'una.
-        val cells = if (Build.VERSION.SDK_INT >= 31) info?.targetCellHeight ?: 0 else 0
-        update { it.addEntry(HomeEntry(widget = id, height = maxOf(min, cells * 80, 80)).sanitized()) }
-        homePresses++ // torna alla home, dove si vede il widget
-    }
-
     fun acceptPin() {
         val request = pinRequest ?: return
         pinRequest = null
@@ -252,10 +240,9 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
         update { it.addEntry(HomeEntry(pin = pinOf(s), name = s.title)) }
     }
 
-    /** Toglie dalla home un link, un collegamento o un widget. */
+    /** Toglie dalla home un link o un collegamento. */
     fun remove(e: HomeEntry) {
-        update { it.removeEntry(e.id) }
-        e.widget?.let(widgets::deleteAppWidgetId)
+        update { it.removeFromHome(e.id) }
         e.pin?.let { p ->
             runCatching { launcherApps.pinShortcuts(p.pkg, pinned(p), users.getUserForSerialNumber(p.user)!!) }
         }
@@ -378,9 +365,7 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
         val text = runCatching { app.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() } }.getOrNull()
         val new = text?.let { importInto(config, it) } ?: return toast("file non valido")
         // Un file importato non deve cambiare da solo lo sfondo del telefono.
-        // I widget esistono solo sul telefono in cui sono stati aggiunti.
-        val mine = widgets.appWidgetIds.toSet()
-        update { new.copy(lockWallpaper = it.lockWallpaper, home = new.home.filter { e -> e.widget == null || e.widget in mine }) }
+        update { new.copy(lockWallpaper = it.lockWallpaper) }
         weather = null
         refreshWeather(force = true)
         toast("importato")

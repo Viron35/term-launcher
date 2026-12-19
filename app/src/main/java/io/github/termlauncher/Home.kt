@@ -164,7 +164,6 @@ private fun HomeApps(m: LauncherModel, end: Boolean, show: (Sheet) -> Unit, laun
     for (e in m.config.home) if (e.end == end) key(e.id) {
         val side = e.align ?: look.theme.align
         val place = Modifier.padding(top = e.gap.dp).indent(side, e.shift)
-        val menu = { show(Sheet.Entry(e.id)) }
         val app = e.app?.let { m.byKey[it] }
         when {
             app != null -> AppLine(app, place, m.badge(app), side, onLongClick = { show(Sheet.App(app.key)) }) { launch(app) }
@@ -173,17 +172,25 @@ private fun HomeApps(m: LauncherModel, end: Boolean, show: (Sheet) -> Unit, laun
                     look.folder(e.folder, e.open) + if (e.open) "" else badge(e.apps.mapNotNull { m.byKey[it] }.sumOf { m.badge(it) }),
                     place, accent = true, align = side, onLongClick = { show(Sheet.Folder(e.folder)) },
                 ) { m.update { it.toggleFolder(e.folder) } }
-                if (e.open) e.apps.mapNotNull { m.byKey[it] }.forEach { a ->
-                    key(a.key) {
-                        AppLine(a, Modifier.indent(side, e.shift + 20), m.badge(a), side, onLongClick = { show(Sheet.App(a.key)) }) { launch(a) }
+                if (e.open) e.apps.forEach { id ->
+                    key(id) {
+                        val inside = Modifier.indent(side, e.shift + 20)
+                        val a = m.byKey[id]
+                        if (a != null) AppLine(a, inside, m.badge(a), side, onLongClick = { show(Sheet.App(id)) }) { launch(a) }
+                        else e.extra.firstOrNull { it.id == id }?.let { ExtraLine(m, it, inside, side, show) }
                     }
                 }
             }
-            e.link != null || e.pin != null ->
-                TextLine(look.theme.prefix + look.theme.format(e.name), place, align = side, onLongClick = menu) { m.open(e) }
-            e.widget != null -> WidgetBox(m, e.widget, e.height, Modifier.padding(top = e.gap.dp), menu)
+            e.app == null -> ExtraLine(m, e, place, side, show)
         }
     }
+}
+
+/** Link, pagina web o azione rapida di un'app. */
+@Composable
+private fun ExtraLine(m: LauncherModel, e: HomeEntry, modifier: Modifier, side: Align, show: (Sheet) -> Unit) {
+    val t = LocalLook.current.theme
+    TextLine(t.prefix + t.format(e.name), modifier, align = side, onLongClick = { show(Sheet.Entry(e.id)) }) { m.open(e) }
 }
 
 /** Distanza dal lato a cui è allineata la riga; al centro non ha effetto. */
