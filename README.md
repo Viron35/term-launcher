@@ -1,26 +1,133 @@
 # term-launcher
 
-Launcher Android testuale in stile terminale: le app sono righe di testo, non icone.
+Un launcher Android fatto di testo: le app sono righe, non icone. Nasce in stile terminale, ma cambia aspetto quanto vuoi.
 
-Compilazione (JDK 17 e Android SDK 36):
+<p align="center">
+  <img src="docs/img/stile-terminale.png" width="24%" alt="Home in stile terminale">
+  <img src="docs/img/stile-libro.png" width="24%" alt="Home in stile libro">
+  <img src="docs/img/stile-poster.png" width="24%" alt="Home in stile poster">
+  <img src="docs/img/stile-notte.png" width="24%" alt="Home in stile notte">
+</p>
+
+**[Scarica l'ultima versione](https://github.com/Viron35/term-launcher/releases/latest)** · Android 8 o successivo · gratuito e open source (GPL-3.0)
+
+## Cosa fa
+
+- **Home di solo testo**: ora, data, batteria, sveglia, meteo, ricerca, app e cartelle. Ogni riga si può spegnere e riordinare.
+- **Widget testuali**: le azioni rapide delle app, come "Aggiungi promemoria", diventano righe della home.
+- **Pagine web** nella home e nelle cartelle, accanto alle app.
+- **Posizione libera**: ordine, spazio sopra e sotto, allineamento e distanza dal lato per ogni riga, oppure in fondo allo schermo.
+- **Tutte le app** con filtro, barra delle lettere e, se vuoi, un aspetto diverso dalla home.
+- **Notifiche** (facoltative): numero accanto alle app e pannello nello stile del tema.
+- **Doppio tocco** per bloccare lo schermo, barra di stato nascondibile, sfondo del blocco come il tema.
+- **Esporta e importa** il tema o tutta la configurazione in JSON.
+
+<table>
+  <tr>
+    <td width="25%"><img src="docs/img/elenco.png" alt="Elenco di tutte le app"></td>
+    <td width="25%"><img src="docs/img/azioni.png" alt="Menu di un'app con le azioni rapide"></td>
+    <td width="25%"><img src="docs/img/libera.png" alt="Home con le righe spostate"></td>
+    <td width="25%"><img src="docs/img/posizione.png" alt="Pannello posizione e spazi"></td>
+  </tr>
+  <tr>
+    <td align="center">Tutte le app</td>
+    <td align="center">Azioni rapide di un'app</td>
+    <td align="center">Righe spostate una a una</td>
+    <td align="center">Posizione e spazi</td>
+  </tr>
+</table>
+
+## Stili
+
+Ogni stile cambia scritte, font, spazi e colori. Le modifiche che fai a uno stile restano anche se passi a un altro.
+
+<table>
+  <tr>
+    <td width="25%"><img src="docs/img/stile-terminale.png" alt="Stile terminale"></td>
+    <td width="25%"><img src="docs/img/stile-lista.png" alt="Stile lista"></td>
+    <td width="25%"><img src="docs/img/stile-lista-chiara.png" alt="Stile lista chiara"></td>
+    <td width="25%"><img src="docs/img/stile-libro.png" alt="Stile libro"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>terminale</b><br>prompt e percorsi</td>
+    <td align="center"><b>lista</b><br>essenziale, scuro</td>
+    <td align="center"><b>lista chiara</b><br>essenziale, chiaro</td>
+    <td align="center"><b>libro</b><br>carta e caratteri con grazie</td>
+  </tr>
+  <tr>
+    <td><img src="docs/img/stile-dattilo.png" alt="Stile dattilo"></td>
+    <td><img src="docs/img/stile-poster.png" alt="Stile poster"></td>
+    <td><img src="docs/img/stile-notte.png" alt="Stile notte"></td>
+    <td></td>
+  </tr>
+  <tr>
+    <td align="center"><b>dattilo</b><br>macchina da scrivere</td>
+    <td align="center"><b>poster</b><br>grande e in grassetto</td>
+    <td align="center"><b>notte</b><br>sottile e centrato</td>
+    <td></td>
+  </tr>
+</table>
+
+### Colori
+
+Su qualsiasi stile puoi applicare una combinazione pronta (verde, ambra, bianco, solarized, dracula, gruvbox, carta) o scegliere testo, sfondo e accento con un codice `#RRGGBB`.
+
+<table>
+  <tr>
+    <td width="25%"><img src="docs/img/colori-ambra.png" alt="Colori ambra"></td>
+    <td width="25%"><img src="docs/img/colori-solarized.png" alt="Colori solarized"></td>
+    <td width="25%"><img src="docs/img/colori-dracula.png" alt="Colori dracula"></td>
+    <td width="25%"><img src="docs/img/colori-gruvbox.png" alt="Colori gruvbox"></td>
+  </tr>
+  <tr>
+    <td align="center">ambra</td>
+    <td align="center">solarized</td>
+    <td align="center">dracula</td>
+    <td align="center">gruvbox</td>
+  </tr>
+</table>
+
+Puoi cambiare anche font (compreso il tuo, `.ttf` o `.otf`), spessore, dimensione, spaziatura, allineamento, maiuscole e prefisso delle righe.
+
+## Installazione
+
+1. Scarica l'APK dalla [pagina delle release](https://github.com/Viron35/term-launcher/releases/latest) e aprilo.
+2. Consenti l'installazione da questa fonte. Sui Samsung può servire disattivare "Blocco automatico".
+3. Alla prima apertura scegli term-launcher come launcher predefinito: senza, i widget e "Aggiungi a schermata Home" non funzionano.
+
+## Come si usa
+
+| Gesto | Cosa fa |
+|---|---|
+| Swipe verso l'alto | tutte le app |
+| Swipe verso il basso | notifiche di Android |
+| Swipe a destra | pannello notifiche del launcher, se attivo |
+| Tocco su una riga | apre l'app, la cartella o la pagina |
+| Pressione lunga su una riga | menu: azioni rapide, widget, cartelle, posizione, nome |
+| Pressione lunga su uno spazio vuoto | impostazioni |
+| Doppio tocco su uno spazio vuoto | blocca lo schermo, se attivo |
+
+<p align="center"><img src="docs/img/impostazioni.png" width="25%" alt="Menu delle impostazioni"></p>
+
+## Permessi e privacy
+
+Nessuna pubblicità e nessun account. I permessi servono solo se attivi la funzione corrispondente:
+
+- **Accesso alle notifiche**: numero accanto alle app, sezione "notifiche" e pannello. Le notifiche restano in memoria: non vengono salvate né inviate.
+- **Accessibilità**: blocco dello schermo con doppio tocco (Android 9 o successivo). Il servizio non legge le schermate.
+- **Posizione approssimativa**: meteo del luogo in cui ti trovi. In alternativa scrivi la città a mano.
+
+Se Android blocca notifiche o accessibilità: informazioni app, menu ⋮, "Consenti impostazioni con limitazioni".
+
+Il launcher si collega a Internet per due cose: il meteo, chiesto a Open-Meteo, e il controllo aggiornamenti, spento finché non lo attivi. Il controllo chiede a GitHub il numero dell'ultima versione una volta al giorno e, se è più nuova, mostra `[*]` accanto alle impostazioni. Non scarica né installa niente da solo.
+
+## Compilazione
+
+Servono JDK 17 e Android SDK 36:
 
     ./gradlew testDebugUnitTest assembleDebug
 
-Dati meteo: [Open-Meteo](https://open-meteo.com/) (CC BY 4.0).
-
-## Permessi facoltativi
-
-Servono solo se attivi le funzioni corrispondenti:
-
-- **Accesso alle notifiche**: numero accanto alle app, sezione "notifiche" e pannello. Le notifiche restano in memoria: non vengono salvate né inviate.
-- **Accessibilità**: blocco dello schermo con doppio tocco. Il servizio non legge le schermate.
-- **Posizione approssimativa**: meteo del luogo in cui ti trovi, richiesto a Open-Meteo.
-
-## Aggiornamenti
-
-Se attivi il controllo automatico, una volta al giorno il launcher chiede a GitHub il numero dell'ultima versione e, se è più nuova, mostra `[*]` accanto alle impostazioni. Non scarica né installa niente da solo.
-
-## Release
+### Release firmata
 
 La prima volta crea la chiave di firma (in `~/.term-launcher`, fuori dal repo) e conservane una copia:
 
@@ -35,3 +142,5 @@ L'APK firmato è `app/build/outputs/apk/release/app-release.apk`.
 ## Licenza
 
 Distribuito sotto [GNU General Public License versione 3](LICENSE) (GPL-3.0).
+
+Dati meteo: [Open-Meteo](https://open-meteo.com/) (CC BY 4.0).
