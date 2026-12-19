@@ -16,6 +16,7 @@ import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
@@ -161,6 +162,8 @@ fun Root(m: LauncherModel, setBars: (Boolean) -> Unit, openNotifications: () -> 
     val listLook = remember(listTheme, userFont, context) { Look(listTheme, FontFamily(typeface(context, listTheme, userFont))) }
     val light = look.background.luminance() > 0.4f
     LaunchedEffect(light) { setBars(light) }
+    val window = LocalActivity.current?.window
+    LaunchedEffect(window, m.config.hideStatusBar) { window?.statusBar(m.config.hideStatusBar) }
 
     var screen by remember { mutableStateOf(Screen.HOME) }
     var sheet by remember { mutableStateOf<Sheet?>(null) }
@@ -168,7 +171,7 @@ fun Root(m: LauncherModel, setBars: (Boolean) -> Unit, openNotifications: () -> 
     LaunchedEffect(m.pinRequest) { if (m.pinRequest != null) { screen = Screen.HOME; sheet = Sheet.ConfirmPin } }
     BackHandler { screen = Screen.HOME }
 
-    CompositionLocalProvider(LocalLook provides look) {
+    CompositionLocalProvider(LocalLook provides look, LocalHideStatusBar provides m.config.hideStatusBar) {
         Box(Modifier.fillMaxSize().background(look.background).safeDrawingPadding().padding(horizontal = 20.dp)) {
             when (screen) {
                 Screen.HOME -> Home(m, { screen = Screen.DRAWER }, { screen = Screen.SETTINGS }, openNotifications, { screen = Screen.NOTES }) { sheet = it }

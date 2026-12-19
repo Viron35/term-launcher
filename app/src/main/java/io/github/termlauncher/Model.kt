@@ -3,6 +3,7 @@ package io.github.termlauncher
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.text.Normalizer
+import kotlin.math.roundToInt
 
 enum class Align { LEFT, CENTER, RIGHT }
 enum class LetterCase { NORMAL, LOWER, UPPER }
@@ -32,8 +33,15 @@ data class Theme(
     val style: String = "terminale",
     val deco: Deco = Deco.TERMINAL,
     val weight: Int = 400,
+    /** Ora su una riga propria; senza [timeSize] è anche più grande. */
     val bigClock: Boolean = false,
+    /** Dimensione di ora e data; 0: ricavata da [size]. */
+    val timeSize: Int = 0,
+    val dateSize: Int = 0,
 ) {
+    val timeSp get() = if (timeSize > 0) timeSize else if (bigClock) (size * 2.4f).roundToInt() else size
+    val dateSp get() = if (dateSize > 0) dateSize else size
+
     fun sanitized(): Theme {
         val d = Theme()
         return copy(
@@ -43,6 +51,8 @@ data class Theme(
             font = if (font in FONTS) font else d.font,
             size = size.coerceIn(10, 40),
             spacing = spacing.coerceIn(0, 32),
+            timeSize = if (timeSize <= 0) 0 else timeSize.coerceIn(INFO_SIZES),
+            dateSize = if (dateSize <= 0) 0 else dateSize.coerceIn(INFO_SIZES),
             prefix = prefix.take(8),
             style = if (STYLES.any { it.style == style }) style else d.style,
             weight = if (weight in WEIGHTS) weight else d.weight,
@@ -70,6 +80,8 @@ data class ListStyle(
 
     fun on(t: Theme) = t.copy(size = size, spacing = spacing, align = align, letterCase = letterCase, prefix = prefix, weight = weight)
 }
+
+val INFO_SIZES = 10..120
 
 val FONTS = listOf("monospace", "system", "sans-serif", "serif", "file")
 
@@ -199,6 +211,8 @@ data class Config(
     val doubleTapLock: Boolean = false,
     /** Copia il colore di sfondo del tema sulla schermata di blocco. */
     val lockWallpaper: Boolean = false,
+    /** Nasconde la barra di stato finché si è nel launcher. */
+    val hideStatusBar: Boolean = false,
     val notifCount: Boolean = false,
     val notifSection: Boolean = false,
     val notifPanel: Boolean = false,

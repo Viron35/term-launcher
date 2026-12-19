@@ -140,7 +140,7 @@ fun Home(
                         Gap()
                         TextLine(look.allApps, accent = true) { openDrawer() }
                     }
-                    else -> FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = arrangement) { g.forEach { InfoItem(m, it) } }
+                    else -> FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = arrangement, itemVerticalAlignment = Alignment.Bottom) { g.forEach { InfoItem(m, it) } }
                 }
             }
             if (!searching && c.blocks.any { it.type == BlockType.APPS && it.on }) {
@@ -262,8 +262,12 @@ private fun InfoItem(m: LauncherModel, type: BlockType) {
         }
     }
     val theme = LocalLook.current.theme
-    val big = theme.bigClock && type == BlockType.TIME
-    Line(theme.format(text), accent = type == BlockType.TIME && !big, scale = if (big) 2.4f else 1f) {
+    val size = when (type) {
+        BlockType.TIME -> theme.timeSp
+        BlockType.DATE -> theme.dateSp
+        else -> theme.size
+    }
+    Line(theme.format(text), accent = type == BlockType.TIME && !theme.bigClock, scale = size.toFloat() / theme.size) {
         m.start(
             when (type) {
                 BlockType.DATE -> Intent(Intent.ACTION_VIEW, Uri.parse("content://com.android.calendar/time/${System.currentTimeMillis()}"))

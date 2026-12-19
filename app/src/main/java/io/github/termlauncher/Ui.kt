@@ -1,5 +1,6 @@
 package io.github.termlauncher
 
+import android.view.Window
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
@@ -55,6 +56,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import kotlin.math.abs
 
 fun color(hex: String) = Color(0xFF000000 or hex.drop(1).toLong(16))
@@ -101,6 +105,14 @@ class Look(val theme: Theme, font: FontFamily) {
 fun Modifier.frame(look: Look, radius: Dp = 10.dp): Modifier =
     if (look.plain) clip(RoundedCornerShape(radius)).background(look.surface)
     else background(look.background).border(1.dp, look.text)
+
+/** Nascosta, la barra ricompare per un attimo trascinando dal bordo alto. */
+fun Window.statusBar(hidden: Boolean) = WindowCompat.getInsetsController(this, decorView).run {
+    systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+    if (hidden) hide(WindowInsetsCompat.Type.statusBars()) else show(WindowInsetsCompat.Type.statusBars())
+}
+
+val LocalHideStatusBar = staticCompositionLocalOf { false }
 
 val LocalLook = staticCompositionLocalOf<Look> { error("Look mancante") }
 
@@ -194,6 +206,8 @@ fun Panel(title: String, onDismiss: () -> Unit, gravity: Int? = null, content: @
     val look = LocalLook.current
     Dialog(onDismiss) {
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        // Ogni finestra decide per sé: senza questo la barra ricomparirebbe aprendo un menu.
+        if (LocalHideStatusBar.current) SideEffect { window?.statusBar(true) }
         if (gravity != null) SideEffect { window?.setGravity(gravity); window?.setDimAmount(0f) }
         Column(
             Modifier.fillMaxWidth().heightIn(max = 560.dp).frame(look, 22.dp)
