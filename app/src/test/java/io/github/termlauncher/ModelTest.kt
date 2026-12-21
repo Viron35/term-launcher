@@ -179,4 +179,11 @@ class ModelTest {
         assertEquals("Roma 14° coperto ↑16 ↓9 pioggia\u00A040%", parseForecast(body, City("Roma", 41.9, 12.5), 0).line())
         assertEquals(emptyList<GeoResult>(), parseCities("""{"generationtime_ms":0.5}"""))
     }
+
+    @Test fun `il nome lungo sostituisce quello breve solo se è troncato`() {
+        assertEquals("Mario Rossi (Chiama)", shortcutName("Mario Rossi…", "Mario Rossi (Chiama)", "id"))
+        assertEquals("Mario", shortcutName("Mario", "Mario Rossi", "id"))
+        assertEquals("Mario…", shortcutName("Mario…", null, "id"))
+        assertEquals("id", shortcutName(" ", "", "id"))
+    }
 }

@@ -6,6 +6,7 @@ import android.app.WallpaperManager
 import android.app.role.RoleManager
 import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.LauncherActivityInfo
 import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
 import android.content.pm.ShortcutInfo
@@ -19,6 +20,7 @@ import android.os.Build
 import android.os.UserHandle
 import android.os.UserManager
 import android.service.notification.NotificationListenerService
+import android.telecom.TelecomManager
 import android.widget.Toast
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -43,7 +45,7 @@ import kotlin.math.abs
 
 class AppItem(val key: String, val label: String, val component: ComponentName, val user: UserHandle)
 
-val ShortcutInfo.title get() = shortLabel?.toString().orEmpty().ifBlank { id }
+val ShortcutInfo.title get() = shortcutName(shortLabel?.toString(), longLabel?.toString(), id)
 
 private const val WEATHER_MAX_AGE = 30 * 60_000L
 
@@ -236,9 +238,40 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
     fun acceptPin() {
         val request = pinRequest ?: return
         pinRequest = null
+        accept(request)
+    }
+
+    private fun accept(request: LauncherApps.PinItemRequest) {
         val s = request.shortcutInfo ?: return
+        val e = HomeEntry(pin = pinOf(s), name = s.title)
+        if (config.entry(e.id) != null) return toast("è già nella home")
         if (!runCatching { request.accept() }.getOrDefault(false)) return toast("collegamento non aggiunto")
-        update { it.addEntry(HomeEntry(pin = pinOf(s), name = s.title)) }
+        update { it.addEntry(e) }
+    }
+
+    /**
+     * Collegamenti da configurare nell'app che li offre: un contatto da chiamare, una chat...
+     * Il telefono mostra anche quelli dei contatti, perché di solito "chiamata diretta" sta lì.
+     */
+    fun configurable(a: AppItem): List<LauncherActivityInfo> {
+        val pkg = a.component.packageName
+        val contacts = if (pkg != app.getSystemService(TelecomManager::class.java)?.defaultDialerPackage) null else {
+            app.packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_CONTACTS), 0)?.activityInfo?.packageName
+        }
+        return listOfNotNull(pkg, contacts).distinct()
+            .flatMap { runCatching { launcherApps.getShortcutConfigActivityList(it, a.user) }.getOrDefault(emptyList()) }
+    }
+
+    fun configIntent(info: LauncherActivityInfo) = runCatching { launcherApps.getShortcutConfigActivityIntent(info) }.getOrNull()
+
+    /** Collegamento appena creato in un'altra app: l'utente l'ha già scelto lì, non serve chiedere conferma. */
+    fun configured(data: Intent?) {
+        val request = data?.let { runCatching { launcherApps.getPinItemRequest(it) }.getOrNull() }
+        if (request?.isValid != true || request.requestType != LauncherApps.PinItemRequest.REQUEST_TYPE_SHORTCUT) {
+            return toast("collegamento di un tipo non supportato")
+        }
+        accept(request)
+        homePresses++
     }
 
     /** Toglie dalla home un link o un collegamento. */

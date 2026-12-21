@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.LauncherActivityInfo
 import android.content.pm.LauncherApps
 import android.graphics.Color as AndroidColor
 import android.graphics.Typeface
@@ -18,8 +19,10 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
+import androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult
 import androidx.activity.viewModels
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
@@ -78,6 +81,15 @@ class MainActivity : ComponentActivity() {
         if (!model.isDefault && askedFromSettings && SystemClock.elapsedRealtime() - askedAt < 400) openHomeSettings()
     }
 
+    private val configRequest = registerForActivityResult(StartIntentSenderForResult()) {
+        if (it.resultCode == RESULT_OK) model.configured(it.data)
+    }
+
+    private fun configure(info: LauncherActivityInfo) {
+        runCatching { configRequest.launch(IntentSenderRequest.Builder(model.configIntent(info)!!).build()) }
+            .onFailure { model.toast("impossibile aprire ${info.label}") }
+    }
+
     private fun openHomeSettings() = model.start(Intent(Settings.ACTION_HOME_SETTINGS))
 
     private fun requestDefault(fromSettings: Boolean) {
@@ -97,7 +109,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) readPin(intent)
-        setContent { Root(model, ::setBars, ::openNotifications) { requestDefault(fromSettings = true) } }
+        setContent { Root(model, ::setBars, ::openNotifications, ::configure) { requestDefault(fromSettings = true) } }
         model.checkDefault()
         if (model.firstOpen() && !model.isDefault) requestDefault(fromSettings = false)
     }
@@ -154,7 +166,7 @@ private fun systemFont(context: Context): Typeface {
 }
 
 @Composable
-fun Root(m: LauncherModel, setBars: (Boolean) -> Unit, openNotifications: () -> Unit, requestDefault: () -> Unit) {
+fun Root(m: LauncherModel, setBars: (Boolean) -> Unit, openNotifications: () -> Unit, configure: (LauncherActivityInfo) -> Unit, requestDefault: () -> Unit) {
     val theme = m.config.theme
     val context = LocalContext.current
     val userFont = m.userFont
@@ -187,6 +199,6 @@ fun Root(m: LauncherModel, setBars: (Boolean) -> Unit, openNotifications: () -> 
                 Screen.SETTINGS -> Settings(m, listLook, settingsPage, { screen = Screen.HOME }, requestDefault) { sheet = it }
             }
         }
-        sheet?.let { Sheets(m, it) { next -> sheet = next } }
+        sheet?.let { Sheets(m, it, configure) { next -> sheet = next } }
     }
 }
