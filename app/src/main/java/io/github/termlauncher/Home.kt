@@ -48,10 +48,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -94,6 +97,7 @@ fun Home(
         Align.RIGHT -> Arrangement.spacedBy(16.dp, Alignment.End)
     }
     val searching = query.isNotBlank()
+    val placed = searching && c.searchPlace != SearchPlace.HOME
 
     BoxWithConstraints(
         Modifier.fillMaxSize().edgeSwipe(
@@ -102,6 +106,7 @@ fun Home(
             onRight = { if (c.notifPanel && !searching) { reset(); openNotes() } },
         ),
     ) {
+        val free = maxHeight - HOME_PADDING * 2 // la tastiera è già esclusa
         Column(
             Modifier.fillMaxSize().verticalScroll(scroll).heightIn(min = maxHeight)
                 .pointerInput(c.doubleTapLock) {
@@ -110,9 +115,9 @@ fun Home(
                         onLongPress = { openSettings() }, onTap = { reset() },
                     )
                 }
-                .padding(vertical = 12.dp),
+                .padding(vertical = HOME_PADDING),
         ) {
-            if (c.bottom) Spacer(Modifier.weight(1f))
+            if (c.bottom && !placed) Spacer(Modifier.weight(1f))
             // Le righe informative consecutive (ora, data...) stanno sulla stessa riga.
             val groups = mutableListOf<MutableList<BlockType>>()
             for (b in c.blocks) {
@@ -125,16 +130,23 @@ fun Home(
             for (g in groups) key(g.first()) {
                 when (g.first()) {
                     BlockType.WEATHER -> WeatherLine(m) { reset(); openWeather() }
-                    BlockType.SEARCH -> Column {
+                    BlockType.SEARCH -> {
                         val go = { val q = query.trim(); if (q.isNotEmpty()) { reset(); m.searchWeb(q) } }
-                        Gap()
-                        key(searchSession) { InputLine(query, { query = it }, look.search, onDone = go) }
-                        if (searching) {
-                            search(m.visible, query) { it.label }.take(8).forEach { a ->
-                                key(a.key) { AppLine(a, count = m.badge(a), onLongClick = { show(Sheet.App(a.key)) }) { launch(a) } }
-                            }
-                            TextLine(look.web(query.trim()), accent = true, onClick = go)
-                        }
+                        val web = @Composable { TextLine(look.web(query.trim()), accent = true, onClick = go) }
+                        SearchBlock(
+                            if (placed) c.searchPlace else SearchPlace.HOME, c.searchShift.dp, free, query,
+                            field = {
+                                if (!placed) Gap()
+                                if (searching && c.webAbove) web()
+                                key(searchSession) { InputLine(query, { query = it }, look.search, onDone = go) }
+                            },
+                            results = {
+                                if (searching) search(m.visible, query) { it.label }.take(8).forEach { a ->
+                                    key(a.key) { AppLine(a, count = m.badge(a), onLongClick = { show(Sheet.App(a.key)) }) { launch(a) } }
+                                }
+                            },
+                            below = { if (searching && !c.webAbove) web() },
+                        )
                     }
                     BlockType.APPS -> Column { Gap(); HomeApps(m, false, show, launch) }
                     BlockType.DRAWER -> Column {
@@ -147,6 +159,55 @@ fun Home(
             if (!searching && c.blocks.any { it.type == BlockType.APPS && it.on }) {
                 if (!c.bottom) Spacer(Modifier.weight(1f))
                 HomeApps(m, true, show, launch)
+            }
+        }
+    }
+}
+
+private val HOME_PADDING = 12.dp
+
+/**
+ * Campo, risultati e riga sotto. Con un [place] diverso da HOME occupa tutto lo spazio [free] e ci mette il campo dove serve;
+ * se i risultati non ci stanno scorrono solo loro. È sempre lo stesso layout, perché spostare il campo in un altro
+ * lo ricreerebbe, facendo riaprire la tastiera.
+ */
+@Composable
+private fun SearchBlock(
+    place: SearchPlace, shift: Dp, free: Dp, query: String,
+    field: @Composable () -> Unit, results: @Composable () -> Unit, below: @Composable () -> Unit,
+) {
+    val placed = place != SearchPlace.HOME
+    val scroll = rememberScrollState()
+    LaunchedEffect(query) { scroll.scrollTo(0) } // i risultati migliori sono i primi
+    val line = LocalLook.current.rowHeight
+    Layout(
+        contents = listOf(
+            { Column { field() } },
+            { Column(if (placed) Modifier.verticalScroll(scroll) else Modifier) { results() } },
+            { Column { below() } },
+        ),
+    ) { (fields, lists, belows), constraints ->
+        val any = constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity)
+        val head = fields.first().measure(any)
+        val foot = belows.first().measure(any)
+        val total = free.roundToPx()
+        val room = (total - head.height - foot.height).coerceAtLeast(0)
+        if (!placed) {
+            val list = lists.first().measure(any)
+            layout(constraints.maxWidth, head.height + list.height + foot.height) {
+                head.place(0, 0)
+                list.place(0, head.height)
+                foot.place(0, head.height + list.height)
+            }
+        } else {
+            val natural = lists.first().maxIntrinsicHeight(constraints.maxWidth).coerceAtMost(room)
+            val reserve = foot.height + 2 * line.roundToPx()
+            val top = searchTop(place, shift.roundToPx(), total, head.height, natural + foot.height, reserve)
+            val list = lists.first().measure(any.copy(maxHeight = (room - top).coerceAtLeast(0)))
+            layout(constraints.maxWidth, maxOf(total, head.height + foot.height)) {
+                head.place(0, top)
+                list.place(0, top + head.height)
+                foot.place(0, top + head.height + list.height)
             }
         }
     }

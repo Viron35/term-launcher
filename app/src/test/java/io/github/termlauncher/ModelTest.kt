@@ -213,4 +213,25 @@ class ModelTest {
         assertEquals("Mario…", shortcutName("Mario…", null, "id"))
         assertEquals("id", shortcutName(" ", "", "id"))
     }
+
+    @Test fun `posizione del campo di ricerca nello spazio sopra la tastiera`() {
+        fun top(p: SearchPlace, shift: Int = 0, free: Int = 500, results: Int = 100) = searchTop(p, shift, free, 40, results, 120)
+        assertEquals(listOf(0, 138, 230, 360), listOf(SearchPlace.TOP, SearchPlace.UPPER, SearchPlace.CENTER, SearchPlace.KEYBOARD).map { top(it) })
+        assertEquals(214, top(SearchPlace.CENTER, -16))
+        // Non salta quando cambiano i risultati e non esce mai dallo spazio libero.
+        assertEquals(230, top(SearchPlace.CENTER, results = 400))
+        assertEquals(340, top(SearchPlace.CENTER, 240))
+        assertEquals(0, top(SearchPlace.CENTER, -240))
+        assertEquals(0, top(SearchPlace.CENTER, free = 100))
+        assertEquals(0, top(SearchPlace.KEYBOARD, results = 460))
+    }
+
+    @Test fun `le scelte della ricerca si esportano e quelle fuori limite si correggono`() {
+        val c = Config(searchPlace = SearchPlace.CENTER, searchShift = -24, webAbove = true)
+        assertEquals(c, importInto(Config(), json.encodeToString(ExportFile.serializer(), ExportFile(config = c))))
+        assertEquals(c, c.applyStyle("libro").applyStyle("terminale").copy(themes = emptyMap()))
+        assertEquals(0, decodeConfig("""{"searchPlace":"TOP","searchShift":-50}""").searchShift)
+        assertEquals(MAX_SEARCH_SHIFT, decodeConfig("""{"searchPlace":"CENTER","searchShift":9999}""").searchShift)
+        assertEquals(SearchPlace.HOME, decodeConfig("{}").searchPlace)
+    }
 }

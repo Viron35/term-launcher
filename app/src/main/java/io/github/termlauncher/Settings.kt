@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.abs
 
 private class Ask(val title: String, val initial: String, val tip: String? = null, val swatches: Boolean = false, val ok: (String) -> Boolean)
 
@@ -185,6 +186,22 @@ fun Settings(m: LauncherModel, listLook: Look, start: Page?, close: () -> Unit, 
                         }
                         Row2("app da aprire", c.weatherApp?.let { m.byKey[it]?.label } ?: "nessuna") { show(Sheet.PickWeatherApp) }
                         Tip("È l'app che si apre toccando il meteo nella home. Senza, si apre questa pagina. Dati: open-meteo.com.")
+
+                        Head("ricerca nella home")
+                        Row2("posizione della ricerca", c.searchPlace.label) {
+                            m.update { it.copy(searchPlace = SearchPlace.entries.after(it.searchPlace), searchShift = 0) }
+                        }
+                        if (c.searchPlace != SearchPlace.HOME) {
+                            val move = { d: Int -> m.update { it.copy(searchShift = it.searchShift + 8 * d).sanitized() } }
+                            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                val shift = c.searchShift
+                                Line(look.ui("regola" + if (shift == 0) "" else ": ${abs(shift)} più " + if (shift < 0) "su" else "giù"), Modifier.weight(1f), align = TextAlign.Start)
+                                Key("↑") { move(-1) }
+                                Key("↓") { move(1) }
+                            }
+                            Tip("Vale mentre scrivi, nello spazio libero sopra la tastiera. Poi la home torna com'era.")
+                        }
+                        Row2("cerca sul web", if (c.webAbove) "sopra il campo" else "sotto il campo") { m.update { it.copy(webAbove = !it.webAbove) } }
 
                         Head("ricerca web")
                         val engine = ENGINES.firstOrNull { it.second == c.searchUrl }

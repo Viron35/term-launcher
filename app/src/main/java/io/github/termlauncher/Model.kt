@@ -10,6 +10,29 @@ import kotlin.math.roundToInt
 enum class Align { LEFT, CENTER, RIGHT }
 enum class LetterCase { NORMAL, LOWER, UPPER }
 
+const val MAX_SEARCH_SHIFT = 240
+
+/** Dove sta la ricerca mentre si scrive. [at]: altezza del campo nello spazio libero sopra la tastiera, da 0 a 1. */
+enum class SearchPlace(val label: String, val at: Float = 0f, val shifts: IntRange = -MAX_SEARCH_SHIFT..MAX_SEARCH_SHIFT) {
+    HOME("come nella home", shifts = 0..0),
+    TOP("in alto", shifts = 0..MAX_SEARCH_SHIFT),
+    UPPER("poco sopra il centro", 0.3f),
+    CENTER("al centro", 0.5f),
+    KEYBOARD("appena sopra la tastiera", 1f, -MAX_SEARCH_SHIFT..0),
+}
+
+/**
+ * Distanza del campo dall'alto, con tutte le misure nella stessa unità. [free] è lo spazio sopra la tastiera, [head] il campo,
+ * [results] ciò che sta sotto e [reserve] quanto deve restarne visibile. Il campo non dipende dai risultati, così non salta
+ * mentre si scrive; solo con [SearchPlace.KEYBOARD] è il blocco intero ad appoggiarsi in basso.
+ */
+fun searchTop(place: SearchPlace, shift: Int, free: Int, head: Int, results: Int, reserve: Int): Int {
+    val room = free - head
+    val keyboard = place == SearchPlace.KEYBOARD
+    val wanted = if (keyboard) room - results else (room * place.at).roundToInt()
+    return (wanted + shift).coerceIn(0, (room - if (keyboard) results else reserve).coerceAtLeast(0))
+}
+
 /** Di quali app il launcher mostra le notifiche. */
 enum class NotifApps(val label: String) { HOME("solo quelle della home"), ALL("tutte"), PICKED("scelte a mano") }
 
@@ -204,6 +227,11 @@ data class Config(
     val theme: Theme = Theme(),
     val blocks: List<Block> = DEFAULT_BLOCKS,
     val bottom: Boolean = false,
+    val searchPlace: SearchPlace = SearchPlace.HOME,
+    /** Regolazione fine di [searchPlace] in dp, positiva verso il basso. */
+    val searchShift: Int = 0,
+    /** "Cerca sul web" sopra il campo invece che sotto i risultati. */
+    val webAbove: Boolean = false,
     val home: List<HomeEntry> = emptyList(),
     val hidden: Set<String> = emptySet(),
     val names: Map<String, String> = emptyMap(),
@@ -262,6 +290,7 @@ data class Config(
             blocks = known + DEFAULT_BLOCKS.filter { d -> known.none { it.type == d.type } },
             home = home.filter { it.isValid }.distinctBy { it.id }.map { it.sanitized() },
             list = list?.let { ListStyle(it.on(theme).sanitized()) },
+            searchShift = searchShift.coerceIn(searchPlace.shifts),
             searchUrl = if (isSearchUrl(searchUrl)) searchUrl else GOOGLE,
         )
     }
