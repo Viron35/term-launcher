@@ -65,6 +65,7 @@ sealed interface Sheet {
     data object NoteAccess : Sheet
     data object LockWallpaper : Sheet
     data object PickWeatherApp : Sheet
+    data object PickNotifApps : Sheet
 }
 
 class MainActivity : ComponentActivity() {

@@ -166,6 +166,16 @@ fun Settings(m: LauncherModel, listLook: Look, start: Page?, close: () -> Unit, 
                         Row2("numero in tutte le app", yes(c.listCount)) { m.update { it.copy(notifCountList = !it.listCount) }; needAccess(!c.listCount) }
                         Row2("in cima a tutte le app", yes(c.notifSection)) { m.update { it.copy(notifSection = !it.notifSection) }; needAccess(!c.notifSection) }
                         Row2("swipe a destra nella home", yes(c.notifPanel)) { m.update { it.copy(notifPanel = !it.notifPanel) }; needAccess(!c.notifPanel) }
+
+                        Row2("app con notifiche", c.notifApps.label) { m.update { it.showNotifApps(NotifApps.entries.after(it.notifApps)) } }
+                        when (c.notifApps) {
+                            NotifApps.HOME -> Tip("Contano anche le app nelle cartelle. Le altre notifiche restano nella tendina di Android.")
+                            NotifApps.ALL -> {}
+                            NotifApps.PICKED -> {
+                                val picked = c.notifPicked.orEmpty()
+                                Row2("scegli le app (${m.apps.map { packageId(it.key) }.distinct().count { it in picked }})", "›") { show(Sheet.PickNotifApps) }
+                            }
+                        }
                     }
                     Page.WEB -> {
                         Head("meteo")

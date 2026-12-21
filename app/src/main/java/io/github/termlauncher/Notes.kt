@@ -74,6 +74,19 @@ object Notes {
     internal var service: NoteService? = null
 
     fun dismiss(n: Note) { runCatching { service?.cancelNotification(n.key) } }
+
+    /** Cancella anche i riassunti dei gruppi, che altrimenti resterebbero da soli. */
+    fun dismiss(list: List<Note>) {
+        val keys = list.map { it.key }.toSet()
+        runCatching {
+            val s = service ?: return
+            val active = s.activeNotifications.orEmpty()
+            val groups = active.filter { it.key in keys }.map { it.groupKey }.toSet()
+            val summaries = active.filter { it.groupKey in groups && it.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0 }
+            s.cancelNotifications((keys + summaries.map { it.key }).toTypedArray())
+        }
+    }
+
     fun dismissAll() { runCatching { service?.cancelAllNotifications() } }
 
     fun open(context: Context, n: Note): Boolean {
@@ -160,11 +173,11 @@ fun NotesScreen(m: LauncherModel, close: () -> Unit, show: (Sheet) -> Unit) {
     val context = LocalContext.current
     val list = rememberLazyListState()
     var expanded by remember { mutableStateOf(emptySet<Pair<String, NoteLine>>()) }
-    val groups = groupRecent(Notes.items, { it.app }, { it.time })
+    val groups = groupRecent(m.notes, { it.app }, { it.time })
     Column(Modifier.fillMaxSize().padding(top = 12.dp).edgeSwipe({ false }, { false }, {}, {}, onLeft = close)) {
         Row(Modifier.fillMaxWidth()) {
             Line(look.backTo("notifiche"), Modifier.weight(1f), accent = true, align = TextAlign.Start, onClick = close)
-            if (groups.isNotEmpty()) Line(look.ui("cancella tutte"), accent = true, align = TextAlign.End) { Notes.dismissAll() }
+            if (groups.isNotEmpty()) Line(look.ui("cancella tutte"), accent = true, align = TextAlign.End) { m.dismissNotes() }
         }
         if (!m.noteAccess) Line(look.ui("serve l'accesso alle notifiche: tocca qui"), Modifier.fillMaxWidth()) { show(Sheet.NoteAccess) }
         else if (groups.isEmpty()) Line(look.ui("nessuna notifica"), Modifier.fillMaxWidth())

@@ -18,7 +18,7 @@ Un launcher Android fatto di testo: le app sono righe, non icone. Nasce in stile
 - **Pagine web** nella home e nelle cartelle, accanto alle app.
 - **Posizione libera**: ordine, spazio sopra e sotto, allineamento e distanza dal lato per ogni riga, oppure in fondo allo schermo.
 - **Tutte le app** con filtro, barra delle lettere e, se vuoi, un aspetto diverso dalla home.
-- **Notifiche** (facoltative): numero accanto alle app e pannello nello stile del tema.
+- **Notifiche** (facoltative): numero accanto alle app e pannello nello stile del tema, per le app della home, per tutte o per quelle che scegli.
 - **Doppio tocco** per bloccare lo schermo, barra di stato nascondibile, sfondo del telefono (blocco e home) come il tema.
 - **Esporta e importa** il tema o tutta la configurazione in JSON.
 

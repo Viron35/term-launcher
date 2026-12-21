@@ -179,4 +179,31 @@ class ModelTest {
         assertEquals("Roma 14° coperto ↑16 ↓9 pioggia\u00A040%", parseForecast(body, City("Roma", 41.9, 12.5), 0).line())
         assertEquals(emptyList<GeoResult>(), parseCities("""{"generationtime_ms":0.5}"""))
     }
+
+    @Test fun `le app con notifiche seguono la home, cartelle comprese`() {
+        val c = Config().place("com.a/.Main#0", null).place("com.b/.Main#10", "social").addEntry(HomeEntry(link = "https://a.it", name = "a")).place("link:https://a.it", "social")
+        assertEquals(NotifApps.HOME, c.notifApps)
+        assertEquals(setOf("com.a#0", "com.b#10"), c.notifAllowed)
+        assertEquals(setOf("com.b#10"), c.removeFromHome("com.a/.Main#0").notifAllowed)
+        assertNull(c.showNotifApps(NotifApps.ALL).notifAllowed)
+    }
+
+    @Test fun `la scelta a mano parte dalla home e resta salvata`() {
+        val c = Config().place("com.a/.Main#0", null).showNotifApps(NotifApps.PICKED)
+        assertEquals(setOf("com.a#0"), c.notifAllowed)
+        val own = c.toggleNotifApp("com.a#0").toggleNotifApp("com.c#0")
+        assertEquals(setOf("com.c#0"), own.showNotifApps(NotifApps.ALL).showNotifApps(NotifApps.PICKED).notifAllowed)
+        val none = c.toggleNotifApp("com.a#0").showNotifApps(NotifApps.HOME).showNotifApps(NotifApps.PICKED)
+        assertEquals(emptySet<String>(), none.notifAllowed)
+        assertEquals(emptySet<String>(), c.uninstalled("com.a/.Main#0").notifAllowed)
+        assertEquals(own, importInto(Config(), json.encodeToString(ExportFile.serializer(), ExportFile(config = own))))
+        assertEquals(own, decodeConfig(json.encodeToString(Config.serializer(), own)))
+    }
+
+    @Test fun `chi usava già le notifiche continua a vederle tutte`() {
+        assertEquals(NotifApps.ALL, decodeConfig("""{"notifPanel":true}""").notifApps)
+        assertEquals(NotifApps.ALL, importInto(Config(), """{"config":{"notifCount":true}}""")!!.notifApps)
+        assertEquals(NotifApps.HOME, decodeConfig("""{"notifPanel":false}""").notifApps)
+        assertEquals(NotifApps.HOME, decodeConfig(json.encodeToString(Config.serializer(), Config(notifCount = true))).notifApps)
+    }
 }

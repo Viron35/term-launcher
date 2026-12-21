@@ -20,6 +20,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -141,6 +143,7 @@ fun Sheets(m: LauncherModel, sheet: Sheet, go: (Sheet?) -> Unit) {
             MenuLine("sostituisci") { m.update { it.copy(lockWallpaper = true) }; close() }
             MenuLine("annulla", close)
         }
+        Sheet.PickNotifApps -> NotifAppsPanel(m, close)
         Sheet.PickWeatherApp -> Panel("app da aprire con il meteo", close) {
             MenuLine("nessuna") { m.update { it.copy(weatherApp = null) }; close() }
             m.visible.forEach { a -> MenuLine(a.label) { m.update { it.copy(weatherApp = a.key) }; close() } }
@@ -167,6 +170,23 @@ private fun PositionPanel(m: LauncherModel, e: HomeEntry, close: () -> Unit) {
         Row2("in fondo allo schermo", yes(e.end)) { edit { it.copy(end = !it.end) } }
         MenuLine("ripristina") { edit { it.copy(gap = 0, below = 0, shift = 0, align = null, end = false) } }
         MenuLine(LocalLook.current.ok, close)
+    }
+}
+
+/** Le app dello stesso pacchetto si accendono insieme: le notifiche non le distinguono. */
+@Composable
+private fun NotifAppsPanel(m: LauncherModel, close: () -> Unit) {
+    val look = LocalLook.current
+    val focus = LocalFocusManager.current
+    var query by remember { mutableStateOf("") }
+    val picked = m.config.notifPicked.orEmpty()
+    Panel("app con notifiche", close) {
+        InputLine(query, { query = it }, look.filter, action = ImeAction.Done) { focus.clearFocus() }
+        search(m.apps, query) { it.label }.forEach { a ->
+            val id = packageId(a.key)
+            key(a.key) { MenuLine(look.check(id in picked, a.label)) { m.update { it.toggleNotifApp(id) } } }
+        }
+        MenuLine(look.ok, close)
     }
 }
 
