@@ -84,7 +84,7 @@ class ModelTest {
 
     @Test fun `le nuove opzioni sono spente per chi aggiorna`() {
         val c = decodeConfig("{}")
-        assertEquals(List(8) { false }, listOf(c.doubleTapLock, c.lockWallpaper, c.notifCount, c.notifSection, c.notifPanel, c.listCount, c.updateCheck, c.hideStatusBar))
+        assertEquals(List(6) { false }, listOf(c.lockWallpaper, c.notifCount, c.notifSection, c.listCount, c.updateCheck, c.hideStatusBar))
         assertNull(c.list)
     }
 
@@ -233,5 +233,39 @@ class ModelTest {
         assertEquals(0, decodeConfig("""{"searchPlace":"TOP","searchShift":-50}""").searchShift)
         assertEquals(MAX_SEARCH_SHIFT, decodeConfig("""{"searchPlace":"CENTER","searchShift":9999}""").searchShift)
         assertEquals(SearchPlace.HOME, decodeConfig("{}").searchPlace)
+    }
+
+    private fun does(a: LauncherAction) = GestureAction(launcher = a)
+
+    @Test fun `i gesti di prima restano uguali per chi aggiorna`() {
+        val off = decodeConfig("""{"notifPanel":false,"doubleTapLock":false}""")
+        assertEquals(DEFAULT_GESTURES, off.gestures)
+        assertNull(off.action(Gesture.LEFT))
+        assertEquals(GestureAction.NONE, off.action(Gesture.RIGHT))
+        val on = importInto(Config(), """{"config":{"notifPanel":true,"doubleTapLock":true}}""")!!
+        assertEquals(does(LauncherAction.NOTES), on.action(Gesture.RIGHT))
+        assertEquals(does(LauncherAction.LOCK), on.action(Gesture.DOUBLE_TAP))
+        assertEquals(does(LauncherAction.APPS), on.action(Gesture.UP))
+    }
+
+    @Test fun `i gesti scelti si salvano e si esportano`() {
+        val pin = Pin("com.a", "nuovo", 0)
+        val c = Config().withGesture(Gesture.LEFT, GestureAction(pin = pin, name = "Nuovo"))!!
+            .withGesture(Gesture.RIGHT, GestureAction(link = "https://a.it"))!!.withGesture(Gesture.DOUBLE_TAP, GestureAction(app = "com.a/.M#0"))!!
+        assertEquals(c, importInto(Config(), json.encodeToString(ExportFile.serializer(), ExportFile(config = c))))
+        assertEquals(c, decodeConfig(json.encodeToString(Config.serializer(), c)))
+        // Togliere la riga dalla home non sgancia l'azione usata dal gesto.
+        val row = HomeEntry(pin = pin, name = "Nuovo")
+        assertEquals(listOf(pin), c.addEntry(row).removeFromHome(row.id).pins)
+    }
+
+    @Test fun `le impostazioni restano raggiungibili`() {
+        val c = Config().withGesture(Gesture.LONG_PRESS, GestureAction.NONE)!! // restano in tutte le app
+        assertNull(c.withGesture(Gesture.UP, GestureAction.NONE))
+        assertEquals(GestureAction.NONE, c.withGesture(Gesture.LEFT, does(LauncherAction.SETTINGS))!!.withGesture(Gesture.UP, GestureAction.NONE)!!.action(Gesture.UP))
+        val broken = decodeConfig("""{"gestures":{"UP":{},"LONG_PRESS":{"launcher":"BOH"},"SCUOTI":{"launcher":"APPS"},"LEFT":{"app":"a","link":"b"}}}""")
+        assertEquals(does(LauncherAction.SETTINGS), broken.action(Gesture.LONG_PRESS))
+        assertEquals(GestureAction.NONE, broken.action(Gesture.LEFT))
+        assertEquals(false, "SCUOTI" in broken.gestures)
     }
 }

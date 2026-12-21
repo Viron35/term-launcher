@@ -69,6 +69,7 @@ sealed interface Sheet {
     data object LockWallpaper : Sheet
     data object PickWeatherApp : Sheet
     data object PickNotifApps : Sheet
+    data class PickAction(val gesture: Gesture) : Sheet
 }
 
 class MainActivity : ComponentActivity() {

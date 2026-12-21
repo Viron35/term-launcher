@@ -202,7 +202,7 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun toast(text: String) = Toast.makeText(app, text, Toast.LENGTH_SHORT).show()
+    fun toast(text: String, long: Boolean = false) = Toast.makeText(app, text, if (long) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
 
     fun open(a: AppItem) {
         runCatching { launcherApps.startMainActivity(a.component, a.user, null, null) }
@@ -211,10 +211,58 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
 
     /** Apre un link o un collegamento della home. */
     fun open(e: HomeEntry) {
-        if (e.link != null) return start(Intent(Intent.ACTION_VIEW, Uri.parse(e.link)))
-        val pin = e.pin ?: return
-        runCatching { launcherApps.startShortcut(pin.pkg, pin.id, null, null, users.getUserForSerialNumber(pin.user)!!) }
-            .onFailure { toast("impossibile aprire ${e.name}") }
+        if (e.link != null) return openLink(e.link)
+        if (e.pin?.let(::openPin) == false) toast("impossibile aprire ${e.name}")
+    }
+
+    private fun openLink(url: String) = start(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+
+    private fun openPin(p: Pin) = runCatching { launcherApps.startShortcut(p.pkg, p.id, null, null, users.getUserForSerialNumber(p.user)!!) }.isSuccess
+
+    /** L'app scelta per il meteo; falso se non c'è e va mostrata la pagina delle impostazioni. */
+    fun openWeatherApp(): Boolean {
+        val a = config.weatherApp?.let { byKey[it] }
+        if (a == null || (config.city == null && !config.autoLocation)) return false
+        open(a)
+        return true
+    }
+
+    // --- gesti
+
+    /** Esegue un'azione che apre un'app o una pagina; falso se quello che era stato scelto non esiste più. */
+    fun run(a: GestureAction): Boolean {
+        when {
+            a.app != null -> if (installed.isNotEmpty()) open(byKey[a.app] ?: return false) // vuoto: l'elenco non è ancora stato letto
+            a.link != null -> openLink(a.link)
+            a.pin != null -> if (!openPin(a.pin)) {
+                if (isDefault) return false
+                toast("serve term-launcher come launcher predefinito")
+            }
+        }
+        return true
+    }
+
+    fun label(a: GestureAction?) = when {
+        a == null -> "da scegliere"
+        a.app != null -> byKey[a.app]?.label ?: "app non installata"
+        a.pin != null -> a.name
+        a.link != null -> hostOf(a.link)
+        else -> a.launcher?.label ?: "nessuna azione"
+    }
+
+    fun actionOf(s: ShortcutInfo) = GestureAction(pin = pinOf(s), name = s.title)
+
+    /** Falso, con un avviso, se la scelta non si può fare. */
+    fun setGesture(g: Gesture, a: GestureAction): Boolean {
+        val new = config.withGesture(g, a)
+        if (new == null) {
+            toast("prima scegli un altro gesto per aprire le impostazioni o tutte le app", long = true)
+            return false
+        }
+        val old = config.action(g)?.pin
+        update { new }
+        setOfNotNull(old, a.pin).forEach(::syncPins)
+        return true
     }
 
     /** Azioni rapide offerte dall'app ("Aggiungi promemoria"...). Android le mostra solo al launcher predefinito. */
@@ -232,14 +280,19 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
 
     private fun pinOf(s: ShortcutInfo) = Pin(s.`package`, s.id, users.getSerialNumberForUser(s.userHandle))
 
-    private fun pinned(p: Pin) = config.entries.mapNotNull { it.pin }.filter { it.pkg == p.pkg && it.user == p.user }.map { it.id }
+    /** Aggancia le azioni rapide di quell'app ancora in uso e sgancia le altre. */
+    private fun syncPins(p: Pin) {
+        runCatching { launcherApps.pinShortcuts(p.pkg, pinned(p), users.getUserForSerialNumber(p.user)!!) }
+    }
+
+    private fun pinned(p: Pin) = config.pins.filter { it.pkg == p.pkg && it.user == p.user }.map { it.id }
 
     /** Mette nella home un'azione rapida, come riga di testo. */
     fun addShortcut(s: ShortcutInfo) {
         val pin = pinOf(s)
         val e = HomeEntry(pin = pin, name = s.title)
         if (config.entry(e.id) != null) return toast("è già nella home")
-        runCatching { launcherApps.pinShortcuts(pin.pkg, pinned(pin) + pin.id, s.userHandle) }
+        runCatching { launcherApps.pinShortcuts(pin.pkg, (pinned(pin) + pin.id).distinct(), s.userHandle) }
             .onFailure { return toast("non aggiunto alla home") }
         update { it.addEntry(e) }
         homePresses++
@@ -287,9 +340,7 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
     /** Toglie dalla home un link o un collegamento. */
     fun remove(e: HomeEntry) {
         update { it.removeFromHome(e.id) }
-        e.pin?.let { p ->
-            runCatching { launcherApps.pinShortcuts(p.pkg, pinned(p), users.getUserForSerialNumber(p.user)!!) }
-        }
+        e.pin?.let(::syncPins)
     }
 
     // --- aggiornamenti

@@ -3,6 +3,8 @@ package io.github.termlauncher
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonObject
 import java.text.Normalizer
 import kotlin.math.roundToInt
@@ -148,6 +150,42 @@ data class Block(val type: BlockType, val on: Boolean = true)
 @Serializable
 data class Pin(val pkg: String, val id: String, val user: Long)
 
+/** I gesti sullo spazio della home. */
+enum class Gesture(val label: String) {
+    UP("swipe su"), DOWN("swipe giù"), RIGHT("swipe a destra"), LEFT("swipe a sinistra"),
+    DOUBLE_TAP("doppio tocco"), LONG_PRESS("pressione lunga"),
+}
+
+enum class LauncherAction(val label: String) {
+    APPS("tutte le app"), NOTES("pannello notifiche"), SHADE("notifiche di Android"), SEARCH("ricerca"),
+    LOCK("blocca lo schermo"), SETTINGS("impostazioni"), WEATHER("meteo"),
+}
+
+/** Cosa fa un gesto. È valorizzato al massimo uno fra [app], [pin], [link] e [launcher]; nessuno: non fa niente. */
+@Serializable
+data class GestureAction(
+    val app: String? = null,
+    val pin: Pin? = null,
+    val link: String? = null,
+    val launcher: LauncherAction? = null,
+    /** Nome di [pin]. */
+    val name: String = "",
+) {
+    val isNone get() = this == NONE
+    val isValid get() = listOfNotNull(app, pin, link, launcher).size <= 1 && (link == null || webAddress(link) == link)
+
+    companion object { val NONE = GestureAction() }
+}
+
+/** [Gesture.LEFT] manca apposta: la prima volta chiede cosa fare. Le chiavi sono nomi, così un gesto sconosciuto non rende il file illeggibile. */
+val DEFAULT_GESTURES = mapOf(
+    Gesture.UP.name to GestureAction(launcher = LauncherAction.APPS),
+    Gesture.DOWN.name to GestureAction(launcher = LauncherAction.SHADE),
+    Gesture.RIGHT.name to GestureAction.NONE,
+    Gesture.DOUBLE_TAP.name to GestureAction.NONE,
+    Gesture.LONG_PRESS.name to GestureAction(launcher = LauncherAction.SETTINGS),
+)
+
 const val MAX_GAP = 400
 const val MAX_SHIFT = 240
 
@@ -241,14 +279,13 @@ data class Config(
     val weatherApp: String? = null,
     /** Gli stili già usati, con le modifiche dell'utente. */
     val themes: Map<String, Theme> = emptyMap(),
-    val doubleTapLock: Boolean = false,
+    val gestures: Map<String, GestureAction> = DEFAULT_GESTURES,
     /** Copia il colore di sfondo del tema sulla schermata di blocco e sullo sfondo della home di Android. */
     val lockWallpaper: Boolean = false,
     /** Nasconde la barra di stato finché si è nel launcher. */
     val hideStatusBar: Boolean = false,
     val notifCount: Boolean = false,
     val notifSection: Boolean = false,
-    val notifPanel: Boolean = false,
     /** null: come nella home. */
     val notifCountList: Boolean? = null,
     val notifApps: NotifApps = NotifApps.HOME,
@@ -290,10 +327,22 @@ data class Config(
             blocks = known + DEFAULT_BLOCKS.filter { d -> known.none { it.type == d.type } },
             home = home.filter { it.isValid }.distinctBy { it.id }.map { it.sanitized() },
             list = list?.let { ListStyle(it.on(theme).sanitized()) },
+            gestures = (DEFAULT_GESTURES + gestures.filterKeys { k -> Gesture.entries.any { it.name == k } })
+                .mapValues { if (it.value.isValid) it.value else GestureAction.NONE }
+                .let { if (it.reachSettings) it else it + (Gesture.LONG_PRESS.name to GestureAction(launcher = LauncherAction.SETTINGS)) },
             searchShift = searchShift.coerceIn(searchPlace.shifts),
             searchUrl = if (isSearchUrl(searchUrl)) searchUrl else GOOGLE,
         )
     }
+
+    /** null: ancora da scegliere. */
+    fun action(g: Gesture) = gestures[g.name]
+
+    /** null se così non resterebbe nessun gesto per arrivare alle impostazioni. */
+    fun withGesture(g: Gesture, a: GestureAction): Config? = (gestures + (g.name to a)).let { if (it.reachSettings) copy(gestures = it) else null }
+
+    /** Le azioni rapide in uso nella home e nei gesti: Android conserva solo quelle che il launcher tiene agganciate. */
+    val pins get() = (entries.mapNotNull { it.pin } + gestures.values.mapNotNull { it.pin }).distinct()
 
     /** Cambia stile conservando le modifiche fatte a quello attuale. */
     fun applyStyle(name: String): Config {
@@ -368,6 +417,10 @@ data class Config(
     )
 }
 
+/** Alle impostazioni si arriva direttamente o dall'elenco di tutte le app, che le ha in cima. */
+private val Map<String, GestureAction>.reachSettings
+    get() = values.any { it.launcher == LauncherAction.SETTINGS || it.launcher == LauncherAction.APPS }
+
 /** Pacchetto e profilo di un'app: le notifiche non dicono da quale delle sue voci arrivano. */
 fun packageId(pkg: String, user: Long) = "$pkg#$user"
 
@@ -396,17 +449,28 @@ data class ExportFile(val version: Int = 1, val theme: Theme? = null, val config
 val json = Json { ignoreUnknownKeys = true; coerceInputValues = true; prettyPrint = true; encodeDefaults = true }
 
 fun decodeConfig(text: String?): Config =
-    text?.let { runCatching { json.decodeFromString<Config>(it).keepNotifications(json.parseToJsonElement(it).jsonObject).sanitized() }.getOrNull() } ?: Config()
+    text?.let { runCatching { json.decodeFromString<Config>(it).migrated(json.parseToJsonElement(it).jsonObject).sanitized() }.getOrNull() } ?: Config()
 
-/** Prima di [Config.notifApps] si vedevano le notifiche di tutte le app: chi le usava continua così. */
-private fun Config.keepNotifications(saved: JsonObject?) =
-    if (saved != null && "notifApps" !in saved && (notifCount || listCount || notifSection || notifPanel)) copy(notifApps = NotifApps.ALL) else this
+/** Porta alle opzioni di oggi una configurazione scritta da una versione precedente, senza cambiare come si comporta. */
+private fun Config.migrated(saved: JsonObject?): Config {
+    if (saved == null) return this
+    fun was(name: String) = (saved[name] as? JsonPrimitive)?.booleanOrNull == true
+    var c = this
+    // Prima di notifApps si vedevano le notifiche di tutte le app.
+    if ("notifApps" !in saved && (notifCount || listCount || notifSection || was("notifPanel"))) c = c.copy(notifApps = NotifApps.ALL)
+    // Prima di gestures questi due gesti si potevano solo accendere o spegnere.
+    if ("gestures" !in saved) {
+        if (was("notifPanel")) c = c.copy(gestures = c.gestures + (Gesture.RIGHT.name to GestureAction(launcher = LauncherAction.NOTES)))
+        if (was("doubleTapLock")) c = c.copy(gestures = c.gestures + (Gesture.DOUBLE_TAP.name to GestureAction(launcher = LauncherAction.LOCK)))
+    }
+    return c
+}
 
 /** Restituisce la configurazione aggiornata, o null se il file non è valido. */
 fun importInto(current: Config, text: String): Config? {
     val f = runCatching { json.decodeFromString<ExportFile>(text) }.getOrNull() ?: return null
     val saved = json.parseToJsonElement(text).jsonObject["config"] as? JsonObject
-    return (f.config?.keepNotifications(saved) ?: f.theme?.let { current.copy(theme = it) })?.sanitized()
+    return (f.config?.migrated(saved) ?: f.theme?.let { current.copy(theme = it) })?.sanitized()
 }
 
 fun normalize(s: String): String =
