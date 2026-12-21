@@ -21,6 +21,7 @@ import android.os.UserHandle
 import android.os.UserManager
 import android.service.notification.NotificationListenerService
 import android.telecom.TelecomManager
+import android.util.Log
 import android.widget.Toast
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -133,17 +134,31 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
         wallpaperJob = viewModelScope.launch {
             delay(600) // provando più colori di fila si applica solo l'ultimo
             val color = AndroidColor.parseColor(config.theme.background)
-            val ok = withContext(Dispatchers.IO) {
+            val (home, lock) = withContext(Dispatchers.IO) {
                 runCatching {
                     val screen = app.resources.displayMetrics
                     val image = Bitmap.createBitmap(screen.widthPixels, screen.heightPixels, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }
-                    // Quello della home si vede, sfocato, dietro le app aperte.
-                    WallpaperManager.getInstance(app).setBitmap(image, null, false, WallpaperManager.FLAG_LOCK or WallpaperManager.FLAG_SYSTEM) != 0
-                }.getOrDefault(false)
+                    // Due chiamate: con i due flag insieme ColorOS cambia solo la home. Quello della home si vede, sfocato, dietro le app aperte.
+                    applyWallpaper(image, WallpaperManager.FLAG_SYSTEM) to applyWallpaper(image, WallpaperManager.FLAG_LOCK)
+                }.getOrDefault(false to false)
             }
-            if (!ok) toast("sfondo non modificato")
+            when {
+                !home && !lock -> toast("sfondo non modificato")
+                !lock -> toast("sfondo della schermata di blocco non modificato: impostalo dalle impostazioni del telefono", long = true)
+                !home -> toast("sfondo della home non modificato: impostalo dalle impostazioni del telefono", long = true)
+            }
         }
     }
+
+    /** Vero se Android ha registrato uno sfondo nuovo: ogni sfondo impostato riceve un id diverso. */
+    private fun applyWallpaper(image: Bitmap, which: Int): Boolean = runCatching {
+        val manager = WallpaperManager.getInstance(app)
+        val before = manager.getWallpaperId(which)
+        val result = manager.setBitmap(image, null, false, which)
+        val after = manager.getWallpaperId(which)
+        if (BuildConfig.DEBUG) Log.d("term-launcher", "sfondo which=$which risultato=$result id=$before->$after")
+        result != 0 && after != before
+    }.onFailure { Log.w("term-launcher", "sfondo which=$which", it) }.getOrDefault(false)
 
     // --- notifiche
 
