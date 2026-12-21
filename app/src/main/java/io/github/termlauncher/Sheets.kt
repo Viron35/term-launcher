@@ -1,6 +1,7 @@
 package io.github.termlauncher
 
 import android.content.Intent
+import android.content.pm.LauncherActivityInfo
 import android.content.pm.ShortcutInfo
 import android.net.Uri
 import android.os.Build
@@ -30,7 +31,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-fun Sheets(m: LauncherModel, sheet: Sheet, go: (Sheet?) -> Unit) {
+fun Sheets(m: LauncherModel, sheet: Sheet, configure: (LauncherActivityInfo) -> Unit, go: (Sheet?) -> Unit) {
     val close = { go(null) }
     val c = m.config
     when (sheet) {
@@ -39,8 +40,10 @@ fun Sheets(m: LauncherModel, sheet: Sheet, go: (Sheet?) -> Unit) {
             val onHome = c.isOnHome(key)
             val inFolder = c.inFolder(key)
             val actions = shortcutsOf(m, a)
+            val extra = configurableOf(m, a).orEmpty()
             Panel(a.label, close) {
                 actions?.take(5)?.forEach { s -> MenuLine("› " + s.title) { close(); m.open(s) } }
+                extra.forEach { i -> MenuLine(i.addLabel) { close(); configure(i) } }
                 if (!onHome || inFolder) MenuLine(if (inFolder) "sposta fuori dalla cartella" else "aggiungi alla home") { m.update { it.place(key, null) }; close() }
                 MenuLine("aggiungi widget...") { go(Sheet.AddFrom(key)) }
                 MenuLine("metti in una cartella...") { go(Sheet.PickFolder(key)) }
@@ -114,8 +117,8 @@ fun Sheets(m: LauncherModel, sheet: Sheet, go: (Sheet?) -> Unit) {
                 close()
             }
         }
-        is Sheet.AddFrom -> m.byKey[sheet.key]?.let { a -> AddFromPanel(m, a, close) }
-        Sheet.PickWidget -> WidgetPanel(m, close)
+        is Sheet.AddFrom -> m.byKey[sheet.key]?.let { a -> AddFromPanel(m, a, configure, close) }
+        Sheet.PickWidget -> WidgetPanel(m, configure, close)
         Sheet.ConfirmPin -> {
             val cancel = { m.pinRequest = null; close() }
             Panel("aggiungere alla home?", cancel) {
@@ -197,30 +200,43 @@ private fun shortcutsOf(m: LauncherModel, a: AppItem): List<ShortcutInfo>? {
     return list
 }
 
+@Composable
+private fun configurableOf(m: LauncherModel, a: AppItem): List<LauncherActivityInfo>? {
+    val list by produceState<List<LauncherActivityInfo>?>(null, a.key) { value = withContext(Dispatchers.IO) { m.configurable(a) } }
+    return list
+}
+
+/** I puntini dicono che la scelta continua nell'altra app. */
+private val LauncherActivityInfo.addLabel get() = "+ ${label.toString().replaceFirstChar { it.lowercase() }}..."
+
 /** I widget di term-launcher sono le azioni rapide di un'app, mostrate come testo. */
 @Composable
-private fun AddFromPanel(m: LauncherModel, a: AppItem, close: () -> Unit) {
+private fun AddFromPanel(m: LauncherModel, a: AppItem, configure: (LauncherActivityInfo) -> Unit, close: () -> Unit) {
     val actions = shortcutsOf(m, a)
+    val extra = configurableOf(m, a)
     Panel("aggiungi alla home", close) {
         NeedDefault(m)
         actions?.forEach { s -> MenuLine(s.title) { close(); m.addShortcut(s) } }
-        if (m.isDefault && actions?.isEmpty() == true) Tip("Questa app non offre widget.")
+        extra?.forEach { i -> MenuLine(i.addLabel) { close(); configure(i) } }
+        if (m.isDefault && actions?.isEmpty() == true && extra?.isEmpty() == true) Tip("Questa app non offre widget.")
     }
 }
 
 /** Prima l'app, poi le sue azioni. */
 @Composable
-private fun WidgetPanel(m: LauncherModel, close: () -> Unit) {
-    val groups by produceState<List<Pair<AppItem, List<ShortcutInfo>>>?>(null) {
-        value = withContext(Dispatchers.IO) { m.visible.map { it to m.shortcuts(it) }.filter { it.second.isNotEmpty() } }
+private fun WidgetPanel(m: LauncherModel, configure: (LauncherActivityInfo) -> Unit, close: () -> Unit) {
+    val groups by produceState<List<Triple<AppItem, List<ShortcutInfo>, List<LauncherActivityInfo>>>?>(null) {
+        value = withContext(Dispatchers.IO) { m.visible.map { Triple(it, m.shortcuts(it), m.configurable(it)) }.filter { it.second.isNotEmpty() || it.third.isNotEmpty() } }
     }
     var open by remember { mutableStateOf<String?>(null) }
     Panel("scegli un widget", close) {
         NeedDefault(m)
-        groups?.forEach { (a, list) ->
+        groups?.forEach { (a, list, extra) ->
             MenuLine(a.label) { open = if (open == a.key) null else a.key }
-            if (open == a.key) list.forEach { s ->
-                Line(s.title, Modifier.fillMaxWidth().heightIn(min = LocalLook.current.rowHeight).padding(start = 20.dp), accent = true, align = TextAlign.Start) { close(); m.addShortcut(s) }
+            if (open == a.key) {
+                val inside = Modifier.fillMaxWidth().heightIn(min = LocalLook.current.rowHeight).padding(start = 20.dp)
+                list.forEach { s -> Line(s.title, inside, accent = true, align = TextAlign.Start) { close(); m.addShortcut(s) } }
+                extra.forEach { i -> Line(i.addLabel, inside, accent = true, align = TextAlign.Start) { close(); configure(i) } }
             }
         } ?: Line("...", align = TextAlign.Start)
     }

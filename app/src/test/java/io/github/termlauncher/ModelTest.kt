@@ -206,4 +206,11 @@ class ModelTest {
         assertEquals(NotifApps.HOME, decodeConfig("""{"notifPanel":false}""").notifApps)
         assertEquals(NotifApps.HOME, decodeConfig(json.encodeToString(Config.serializer(), Config(notifCount = true))).notifApps)
     }
+
+    @Test fun `il nome lungo sostituisce quello breve solo se è troncato`() {
+        assertEquals("Mario Rossi (Chiama)", shortcutName("Mario Rossi…", "Mario Rossi (Chiama)", "id"))
+        assertEquals("Mario", shortcutName("Mario", "Mario Rossi", "id"))
+        assertEquals("Mario…", shortcutName("Mario…", null, "id"))
+        assertEquals("id", shortcutName(" ", "", "id"))
+    }
 }

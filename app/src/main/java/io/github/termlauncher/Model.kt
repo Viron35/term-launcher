@@ -345,6 +345,13 @@ fun packageId(pkg: String, user: Long) = "$pkg#$user"
 /** Come sopra, dalla chiave "pacchetto/attività#profilo". */
 fun packageId(key: String) = key.substringBefore('/') + "#" + key.substringAfterLast('#')
 
+/** Alcune app troncano il nome breve ("Mario Rossi…"): in quel caso si usa quello lungo. */
+fun shortcutName(short: String?, long: String?, id: String): String {
+    val s = short.orEmpty().trim()
+    val l = long.orEmpty().trim()
+    return if (l.isNotEmpty() && (s.isEmpty() || s.endsWith("…") || s.endsWith("..."))) l else s.ifEmpty { id }
+}
+
 fun isSearchUrl(s: String) = (s.startsWith("https://") || s.startsWith("http://")) && "%s" in s
 
 fun <T> List<T>.moved(index: Int, delta: Int): List<T> {
