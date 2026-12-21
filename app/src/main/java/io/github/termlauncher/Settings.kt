@@ -39,7 +39,7 @@ import kotlin.math.abs
 private class Ask(val title: String, val initial: String, val tip: String? = null, val swatches: Boolean = false, val ok: (String) -> Boolean)
 
 enum class Page(val title: String) {
-    LOOK("stile, colori e font"), HOME("home"), LIST("tutte le app"), NOTES("notifiche"), WEB("meteo e ricerca"), SYSTEM("sistema, file e aggiornamenti")
+    LOOK("stile, colori e font"), HOME("home"), GESTURES("gesti"), LIST("tutte le app"), NOTES("notifiche"), WEB("meteo e ricerca"), SYSTEM("sistema, file e aggiornamenti")
 }
 
 internal val ALIGN_NAMES = listOf("sinistra", "centro", "destra")
@@ -138,13 +138,13 @@ fun Settings(m: LauncherModel, listLook: Look, start: Page?, close: () -> Unit, 
                         Row2("contenuto", if (c.bottom) "in basso" else "in alto") { m.update { it.copy(bottom = !it.bottom) } }
 
                         Row2("nascondi la barra di stato", yes(c.hideStatusBar)) { m.update { it.copy(hideStatusBar = !it.hideStatusBar) } }
-                        Row2("doppio tocco blocca lo schermo", yes(c.doubleTapLock)) {
-                            m.update { it.copy(doubleTapLock = !it.doubleTapLock) }
-                            if (!c.doubleTapLock && !LockService.enabled) show(Sheet.LockAccess)
-                        }
                         Row2("sfondo del telefono come il tema", yes(c.lockWallpaper)) {
                             if (c.lockWallpaper) m.update { it.copy(lockWallpaper = false) } else show(Sheet.LockWallpaper)
                         }
+                    }
+                    Page.GESTURES -> {
+                        Gesture.entries.forEach { g -> Row2(g.label, m.label(c.action(g))) { show(Sheet.PickAction(g)) } }
+                        Tip("Doppio tocco e pressione lunga valgono sullo spazio vuoto della home; gli swipe ovunque, tranne mentre cerchi.")
                     }
                     Page.LIST -> {
                         Row2("aspetto", if (c.list == null) "come la home" else "separato") {
@@ -166,7 +166,8 @@ fun Settings(m: LauncherModel, listLook: Look, start: Page?, close: () -> Unit, 
                         Row2("numero accanto alle app nella home", yes(c.notifCount)) { m.update { it.copy(notifCount = !it.notifCount, notifCountList = it.listCount) }; needAccess(!c.notifCount) }
                         Row2("numero in tutte le app", yes(c.listCount)) { m.update { it.copy(notifCountList = !it.listCount) }; needAccess(!c.listCount) }
                         Row2("in cima a tutte le app", yes(c.notifSection)) { m.update { it.copy(notifSection = !it.notifSection) }; needAccess(!c.notifSection) }
-                        Row2("swipe a destra nella home", yes(c.notifPanel)) { m.update { it.copy(notifPanel = !it.notifPanel) }; needAccess(!c.notifPanel) }
+                        val panel = Gesture.entries.filter { c.action(it)?.launcher == LauncherAction.NOTES }
+                        Row2("pannello notifiche", panel.joinToString { it.label }.ifEmpty { "nessun gesto" }) { page = Page.GESTURES }
 
                         Row2("app con notifiche", c.notifApps.label) { m.update { it.showNotifApps(NotifApps.entries.after(it.notifApps)) } }
                         when (c.notifApps) {

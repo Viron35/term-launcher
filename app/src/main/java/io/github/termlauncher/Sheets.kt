@@ -128,7 +128,7 @@ fun Sheets(m: LauncherModel, sheet: Sheet, configure: (LauncherActivityInfo) -> 
             }
         }
         Sheet.PickCity -> CityPrompt(m, close)
-        Sheet.LockAccess -> Panel("blocco con doppio tocco", close) {
+        Sheet.LockAccess -> Panel("blocco dello schermo", close) {
             if (!LockService.supported) Tip("Serve Android 9 o successivo.")
             else {
                 Tip("Attiva \"term-launcher: blocca schermo\" nelle impostazioni di accessibilità. Il launcher lo usa solo per bloccare lo schermo.")
@@ -146,6 +146,7 @@ fun Sheets(m: LauncherModel, sheet: Sheet, configure: (LauncherActivityInfo) -> 
             MenuLine("sostituisci") { m.update { it.copy(lockWallpaper = true) }; close() }
             MenuLine("annulla", close)
         }
+        is Sheet.PickAction -> ActionPanel(m, sheet.gesture, go)
         Sheet.PickNotifApps -> NotifAppsPanel(m, close)
         Sheet.PickWeatherApp -> Panel("app da aprire con il meteo", close) {
             MenuLine("nessuna") { m.update { it.copy(weatherApp = null) }; close() }
@@ -222,24 +223,72 @@ private fun AddFromPanel(m: LauncherModel, a: AppItem, configure: (LauncherActiv
     }
 }
 
+private enum class ActionStep { MAIN, APPS, SHORTCUTS, LINK }
+
+/** Cosa fa un gesto della home. */
+@Composable
+private fun ActionPanel(m: LauncherModel, g: Gesture, go: (Sheet?) -> Unit) {
+    val look = LocalLook.current
+    var step by remember { mutableStateOf(ActionStep.MAIN) }
+    var query by remember { mutableStateOf("") }
+    val now = m.config.action(g)
+    val pick = { a: GestureAction ->
+        if (m.setGesture(g, a)) go(
+            when {
+                a.launcher == LauncherAction.LOCK && !LockService.enabled -> Sheet.LockAccess
+                a.launcher == LauncherAction.NOTES && !m.noteAccess -> Sheet.NoteAccess
+                else -> null
+            },
+        )
+    }
+    if (step == ActionStep.LINK) return Prompt("indirizzo della pagina web", now?.link.orEmpty(), { step = ActionStep.MAIN }) { text ->
+        val url = webAddress(text)
+        if (url == null) m.toast("indirizzo non valido") else pick(GestureAction(link = url))
+    }
+    Panel(g.label, { if (step == ActionStep.MAIN) go(null) else step = ActionStep.MAIN }) {
+        when (step) {
+            ActionStep.APPS -> {
+                InputLine(query, { query = it }, look.filter, action = ImeAction.Done) {}
+                search(m.apps, query) { it.label }.forEach { a -> key(a.key) { MenuLine(look.selected(a.key == now?.app, a.label)) { pick(GestureAction(app = a.key)) } } }
+            }
+            ActionStep.SHORTCUTS -> ShortcutGroups(m) { s -> pick(m.actionOf(s)) }
+            else -> {
+                if (now == null) Tip("Scegli cosa fa questo gesto. Puoi cambiarlo quando vuoi in impostazioni, gesti.")
+                else if (now.app != null || now.pin != null || now.link != null) Line(look.selected(true, m.label(now)), accent = true, align = TextAlign.Start)
+                MenuLine("apri un'app...") { step = ActionStep.APPS }
+                MenuLine("azione rapida di un'app...") { step = ActionStep.SHORTCUTS }
+                MenuLine("pagina web...") { step = ActionStep.LINK }
+                LauncherAction.entries.forEach { a -> MenuLine(look.selected(now?.launcher == a, a.label)) { pick(GestureAction(launcher = a)) } }
+                MenuLine(look.selected(now?.isNone == true, "nessuna azione")) { pick(GestureAction.NONE) }
+            }
+        }
+    }
+}
+
+/** Le azioni rapide di tutte le app, da scegliere. */
+@Composable
+private fun ShortcutGroups(m: LauncherModel, configure: ((LauncherActivityInfo) -> Unit)? = null, pick: (ShortcutInfo) -> Unit) {
+    val groups by produceState<List<Triple<AppItem, List<ShortcutInfo>, List<LauncherActivityInfo>>>?>(null) {
+        value = withContext(Dispatchers.IO) {
+            m.visible.map { Triple(it, m.shortcuts(it), if (configure == null) emptyList() else m.configurable(it)) }.filter { it.second.isNotEmpty() || it.third.isNotEmpty() }
+        }
+    }
+    var open by remember { mutableStateOf<String?>(null) }
+    NeedDefault(m)
+    groups?.forEach { (a, list, extra) ->
+        MenuLine(a.label) { open = if (open == a.key) null else a.key }
+        if (open == a.key) {
+            val inside = Modifier.fillMaxWidth().heightIn(min = LocalLook.current.rowHeight).padding(start = 20.dp)
+            list.forEach { s -> Line(s.title, inside, accent = true, align = TextAlign.Start) { pick(s) } }
+            extra.forEach { i -> Line(i.addLabel, inside, accent = true, align = TextAlign.Start) { configure?.invoke(i) } }
+        }
+    } ?: Line("...", align = TextAlign.Start)
+}
+
 /** Prima l'app, poi le sue azioni. */
 @Composable
 private fun WidgetPanel(m: LauncherModel, configure: (LauncherActivityInfo) -> Unit, close: () -> Unit) {
-    val groups by produceState<List<Triple<AppItem, List<ShortcutInfo>, List<LauncherActivityInfo>>>?>(null) {
-        value = withContext(Dispatchers.IO) { m.visible.map { Triple(it, m.shortcuts(it), m.configurable(it)) }.filter { it.second.isNotEmpty() || it.third.isNotEmpty() } }
-    }
-    var open by remember { mutableStateOf<String?>(null) }
-    Panel("scegli un widget", close) {
-        NeedDefault(m)
-        groups?.forEach { (a, list, extra) ->
-            MenuLine(a.label) { open = if (open == a.key) null else a.key }
-            if (open == a.key) {
-                val inside = Modifier.fillMaxWidth().heightIn(min = LocalLook.current.rowHeight).padding(start = 20.dp)
-                list.forEach { s -> Line(s.title, inside, accent = true, align = TextAlign.Start) { close(); m.addShortcut(s) } }
-                extra.forEach { i -> Line(i.addLabel, inside, accent = true, align = TextAlign.Start) { close(); configure(i) } }
-            }
-        } ?: Line("...", align = TextAlign.Start)
-    }
+    Panel("scegli un widget", close) { ShortcutGroups(m, { close(); configure(it) }) { close(); m.addShortcut(it) } }
 }
 
 @Composable

@@ -38,7 +38,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
@@ -288,14 +290,25 @@ fun Modifier.edgeSwipe(
                 if (!c.pressed) break
                 val d = c.position - first.position
                 if (abs(d.y) > limit && abs(d.y) > 2 * abs(d.x)) {
-                    if (d.y < 0 && upOk) up() else if (d.y > 0 && downOk) down()
+                    if (d.y < 0 && upOk) up() else if (d.y > 0 && downOk) down() else break
+                    consumeRest(first.id)
                     break
                 }
                 if (abs(d.x) > limit && abs(d.x) > 2 * abs(d.y)) {
                     if (d.x > 0) right() else left()
+                    consumeRest(first.id)
                     break
                 }
             }
         }
+    }
+}
+
+/** Il resto del gesto non deve valere anche come tocco o pressione lunga su quello che c'è sotto il dito. */
+private suspend fun AwaitPointerEventScope.consumeRest(id: PointerId) {
+    while (true) {
+        val changes = awaitPointerEvent(PointerEventPass.Initial).changes
+        changes.forEach { it.consume() }
+        if (changes.none { it.id == id && it.pressed }) break
     }
 }

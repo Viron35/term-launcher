@@ -14,7 +14,9 @@
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
     </queries>
+    <!-- enableOnBackInvokedCallback: su Android 14 e 15 serve per sapere da quale bordo parte il gesto "indietro". -->
     <application
+        android:enableOnBackInvokedCallback="true"
         android:icon="@drawable/ic_launcher"
         android:label="term-launcher"
         android:supportsRtl="true"

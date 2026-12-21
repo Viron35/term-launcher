@@ -20,7 +20,8 @@ Un launcher Android fatto di testo: le app sono righe, non icone. Nasce in stile
 - **Ricerca dove vuoi**: mentre scrivi, campo e risultati possono stare in alto, al centro o appena sopra la tastiera.
 - **Tutte le app** con filtro, barra delle lettere e, se vuoi, un aspetto diverso dalla home.
 - **Notifiche** (facoltative): numero accanto alle app e pannello nello stile del tema, per le app della home, per tutte o per quelle che scegli.
-- **Doppio tocco** per bloccare lo schermo, barra di stato nascondibile, sfondo del telefono (blocco e home) come il tema.
+- **Gesti a scelta**: swipe nelle quattro direzioni, doppio tocco e pressione lunga aprono un'app, una sua azione rapida, una pagina web o una funzione del launcher, come il blocco dello schermo.
+- Barra di stato nascondibile, sfondo del telefono (blocco e home) come il tema.
 - **Esporta e importa** il tema o tutta la configurazione in JSON.
 
 <table>
@@ -102,11 +103,14 @@ Puoi cambiare anche font (compreso il tuo, `.ttf` o `.otf`), spessore, dimension
 |---|---|
 | Swipe verso l'alto | tutte le app |
 | Swipe verso il basso | notifiche di Android |
-| Swipe a destra | pannello notifiche del launcher, se attivo |
+| Swipe a destra | a scelta, per esempio il pannello notifiche del launcher |
+| Swipe a sinistra | a scelta: la prima volta ti chiede cosa fare |
 | Tocco su una riga | apre l'app, la cartella o la pagina |
 | Pressione lunga su una riga | menu: azioni rapide, widget, cartelle, posizione, nome |
 | Pressione lunga su uno spazio vuoto | impostazioni |
-| Doppio tocco su uno spazio vuoto | blocca lo schermo, se attivo |
+| Doppio tocco su uno spazio vuoto | a scelta, per esempio blocca lo schermo |
+
+Swipe, doppio tocco e pressione lunga su uno spazio vuoto si cambiano in impostazioni → gesti.
 
 <p align="center"><img src="docs/img/impostazioni.png" width="25%" alt="Menu delle impostazioni"></p>
 
@@ -115,7 +119,7 @@ Puoi cambiare anche font (compreso il tuo, `.ttf` o `.otf`), spessore, dimension
 Nessuna pubblicità e nessun account. I permessi servono solo se attivi la funzione corrispondente:
 
 - **Accesso alle notifiche**: numero accanto alle app, sezione "notifiche" e pannello. Le notifiche restano in memoria: non vengono salvate né inviate.
-- **Accessibilità**: blocco dello schermo con doppio tocco (Android 9 o successivo). Il servizio non legge le schermate.
+- **Accessibilità**: blocco dello schermo con un gesto (Android 9 o successivo). Il servizio non legge le schermate.
 - **Posizione approssimativa**: meteo del luogo in cui ti trovi. In alternativa scrivi la città a mano.
 
 Se Android blocca notifiche o accessibilità: informazioni app, menu ⋮, "Consenti impostazioni con limitazioni".

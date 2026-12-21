@@ -44,9 +44,12 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
@@ -80,14 +83,43 @@ fun Home(
     // Il campo va ricreato, non solo svuotato: cambiare il testo di un campo attivo riavvia
     // la sessione di input e Android riapre la tastiera.
     var searchSession by remember { mutableIntStateOf(0) }
-    val reset = { focus.clearFocus(); keyboard?.hide(); if (query.isNotEmpty()) searchSession++; query = "" }
+    val field = remember { FocusRequester() }
+    // Aperta da un gesto: la riga compare anche se è spenta, finché non si chiude la ricerca.
+    var searchAsked by remember { mutableStateOf(false) }
+    LaunchedEffect(searchAsked) { if (searchAsked) { field.requestFocus(); keyboard?.show() } }
+    val reset = { focus.clearFocus(); keyboard?.hide(); if (query.isNotEmpty()) searchSession++; query = ""; searchAsked = false }
     val launch = { a: AppItem -> reset(); m.open(a) }
-    // Uno swipe che parte dal bordo sinistro per Android è il gesto "indietro": qui apre le notifiche.
-    PredictiveBackHandler { events ->
-        var fromLeft = false
-        events.collect { fromLeft = it.swipeEdge == BackEventCompat.EDGE_LEFT && it.progress > 0f }
-        if (fromLeft && m.config.notifPanel && query.isBlank()) openNotes()
+    val weather = { reset(); if (!m.openWeatherApp()) openWeather() }
+    val run by rememberUpdatedState { g: Gesture ->
         reset()
+        val a = m.config.action(g)
+        when (a?.launcher) {
+            LauncherAction.APPS -> openDrawer()
+            LauncherAction.NOTES -> openNotes()
+            LauncherAction.SHADE -> openNotifications()
+            LauncherAction.SEARCH -> searchAsked = true
+            LauncherAction.LOCK -> if (!LockService.lock()) show(Sheet.LockAccess)
+            LauncherAction.SETTINGS -> openSettings()
+            LauncherAction.WEATHER -> weather()
+            null -> if (a == null) show(Sheet.PickAction(g)) else if (!m.run(a)) {
+                m.toast("${m.label(a)}: non c'è più, scegli un'altra azione")
+                show(Sheet.PickAction(g))
+            }
+        }
+    }
+    // Uno swipe che parte da un bordo laterale per Android è il gesto "indietro": qui vale come gli altri swipe.
+    PredictiveBackHandler { events ->
+        var edge: Gesture? = null
+        events.collect {
+            edge = when {
+                it.progress <= 0f -> null
+                it.swipeEdge == BackEventCompat.EDGE_LEFT -> Gesture.RIGHT
+                it.swipeEdge == BackEventCompat.EDGE_RIGHT -> Gesture.LEFT
+                else -> null
+            }
+        }
+        val g = edge
+        if (g != null && query.isBlank() && !searchAsked) run(g) else reset()
     }
     LaunchedEffect(m.homePresses) { reset(); scroll.scrollTo(0) }
 
@@ -102,17 +134,18 @@ fun Home(
     BoxWithConstraints(
         Modifier.fillMaxSize().edgeSwipe(
             canUp = { !scroll.canScrollForward && !searching }, canDown = { !scroll.canScrollBackward && !searching },
-            onUp = { reset(); openDrawer() }, onDown = openNotifications,
-            onRight = { if (c.notifPanel && !searching) { reset(); openNotes() } },
+            onUp = { run(Gesture.UP) }, onDown = { run(Gesture.DOWN) },
+            onRight = { if (!searching) run(Gesture.RIGHT) }, onLeft = { if (!searching) run(Gesture.LEFT) },
         ),
     ) {
         val free = maxHeight - HOME_PADDING * 2 // la tastiera è già esclusa
         Column(
             Modifier.fillMaxSize().verticalScroll(scroll).heightIn(min = maxHeight)
-                .pointerInput(c.doubleTapLock) {
+                .pointerInput(c.action(Gesture.DOUBLE_TAP)) {
                     detectTapGestures(
-                        onDoubleTap = if (c.doubleTapLock) ({ if (!LockService.lock()) show(Sheet.LockAccess) }) else null,
-                        onLongPress = { openSettings() }, onTap = { reset() },
+                        // Senza azione il tocco singolo non deve aspettare il secondo.
+                        onDoubleTap = if (c.action(Gesture.DOUBLE_TAP)?.isNone == true) null else ({ run(Gesture.DOUBLE_TAP) }),
+                        onLongPress = { run(Gesture.LONG_PRESS) }, onTap = { reset() },
                     )
                 }
                 .padding(vertical = HOME_PADDING),
@@ -121,7 +154,8 @@ fun Home(
             // Le righe informative consecutive (ora, data...) stanno sulla stessa riga.
             val groups = mutableListOf<MutableList<BlockType>>()
             for (b in c.blocks) {
-                if (!b.on || (searching && b.type != BlockType.SEARCH)) continue
+                val on = b.on || (searchAsked && b.type == BlockType.SEARCH)
+                if (!on || (searching && b.type != BlockType.SEARCH)) continue
                 val last = groups.lastOrNull()?.first()
                 val alone = c.theme.bigClock && (b.type == BlockType.TIME || last == BlockType.TIME)
                 if (b.type.isInfo && last?.isInfo == true && !alone) groups.last() += b.type
@@ -129,7 +163,7 @@ fun Home(
             }
             for (g in groups) key(g.first()) {
                 when (g.first()) {
-                    BlockType.WEATHER -> WeatherLine(m) { reset(); openWeather() }
+                    BlockType.WEATHER -> WeatherLine(m, weather) { reset(); openWeather() }
                     BlockType.SEARCH -> {
                         val go = { val q = query.trim(); if (q.isNotEmpty()) { reset(); m.searchWeb(q) } }
                         val web = @Composable { TextLine(look.web(query.trim()), accent = true, onClick = go) }
@@ -138,7 +172,7 @@ fun Home(
                             field = {
                                 if (!placed) Gap()
                                 if (searching && c.webAbove) web()
-                                key(searchSession) { InputLine(query, { query = it }, look.search, onDone = go) }
+                                key(searchSession) { InputLine(query, { query = it }, look.search, Modifier.focusRequester(field), onDone = go) }
                             },
                             results = {
                                 if (searching) search(m.visible, query) { it.label }.take(8).forEach { a ->
@@ -264,7 +298,7 @@ private fun Modifier.indent(side: Align, dp: Int) = when (side) {
 }
 
 @Composable
-private fun WeatherLine(m: LauncherModel, openWeather: () -> Unit) {
+private fun WeatherLine(m: LauncherModel, open: () -> Unit, openWeather: () -> Unit) {
     val c = m.config
     val w = m.weather
     val configured = c.city != null || c.autoLocation
@@ -277,10 +311,7 @@ private fun WeatherLine(m: LauncherModel, openWeather: () -> Unit) {
         m.weatherFailed -> LocalLook.current.ui("meteo: non disponibile")
         else -> LocalLook.current.ui("meteo: ...")
     }
-    TextLine(text, onLongClick = openWeather) {
-        val app = c.weatherApp?.let { m.byKey[it] }
-        if (configured && app != null) m.open(app) else openWeather()
-    }
+    TextLine(text, onLongClick = openWeather, onClick = open)
 }
 
 @Composable
