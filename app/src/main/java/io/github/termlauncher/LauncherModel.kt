@@ -98,7 +98,7 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
     private val callback = object : LauncherApps.Callback() {
         override fun onPackageRemoved(packageName: String, user: UserHandle) {
             installed.filter { it.component.packageName == packageName && it.user == user }
-                .forEach { gone -> update { it.removeFromHome(gone.key) } }
+                .forEach { gone -> update { it.uninstalled(gone.key) } }
             val serial = users.getSerialNumberForUser(user)
             config.entries.filter { it.pin?.pkg == packageName && it.pin.user == serial }
                 .forEach { gone -> update { it.removeFromHome(gone.id) } }
@@ -148,7 +148,17 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
     var noteAccess by mutableStateOf(false)
         private set
 
-    private val counts by derivedStateOf { Notes.items.groupBy { it.app }.mapValues { e -> e.value.sumOf { it.count } } }
+    /** Le notifiche delle app scelte: tutto il launcher legge da qui. */
+    val notes by derivedStateOf {
+        val allowed = config.notifAllowed ?: return@derivedStateOf Notes.items
+        val serials = users.userProfiles.associateWith { users.getSerialNumberForUser(it) }
+        Notes.items.filter { n -> serials[n.app.second]?.let { packageId(n.app.first, it) in allowed } == true }
+    }
+
+    /** Cancella le notifiche mostrate, non quelle delle app escluse. */
+    fun dismissNotes() = if (config.notifAllowed == null) Notes.dismissAll() else Notes.dismiss(notes)
+
+    private val counts by derivedStateOf { notes.groupBy { it.app }.mapValues { e -> e.value.sumOf { it.count } } }
 
     fun count(a: AppItem) = counts[a.component.packageName to a.user] ?: 0
 
@@ -160,7 +170,7 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
 
     /** App con notifiche, dalla più recente. */
     val noted by derivedStateOf {
-        groupRecent(Notes.items, { it.app }, { it.time }).flatMap { (app, _) ->
+        groupRecent(notes, { it.app }, { it.time }).flatMap { (app, _) ->
             visible.filter { it.component.packageName == app.first && it.user == app.second }
         }
     }

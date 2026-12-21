@@ -2,11 +2,16 @@ package io.github.termlauncher
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import java.text.Normalizer
 import kotlin.math.roundToInt
 
 enum class Align { LEFT, CENTER, RIGHT }
 enum class LetterCase { NORMAL, LOWER, UPPER }
+
+/** Di quali app il launcher mostra le notifiche. */
+enum class NotifApps(val label: String) { HOME("solo quelle della home"), ALL("tutte"), PICKED("scelte a mano") }
 
 /** Scritte e riquadri: TERMINAL usa prompt e percorsi, PLAIN parole comuni. */
 enum class Deco { TERMINAL, PLAIN }
@@ -218,6 +223,9 @@ data class Config(
     val notifPanel: Boolean = false,
     /** null: come nella home. */
     val notifCountList: Boolean? = null,
+    val notifApps: NotifApps = NotifApps.HOME,
+    /** App scelte a mano, come [packageId]; null finché non si passa la prima volta a [NotifApps.PICKED]. */
+    val notifPicked: Set<String>? = null,
     /** null: l'elenco delle app ha lo stesso aspetto della home. */
     val list: ListStyle? = null,
     val letterBar: Boolean = true,
@@ -226,6 +234,25 @@ data class Config(
 ) {
     val listTheme get() = list?.on(theme) ?: theme
     val listCount get() = notifCountList ?: notifCount
+
+    /** App ([packageId]) di cui mostrare le notifiche; null: tutte. */
+    val notifAllowed: Set<String>? get() = when (notifApps) {
+        NotifApps.ALL -> null
+        NotifApps.HOME -> homePackages
+        NotifApps.PICKED -> notifPicked.orEmpty()
+    }
+
+    /** Le app della home, comprese quelle nelle cartelle. Link e azioni rapide non contano. */
+    private val homePackages get() = home.flatMap { e -> listOfNotNull(e.app) + e.apps.filter { id -> e.extra.none { it.id == id } } }.map(::packageId).toSet()
+
+    /** La prima scelta a mano parte dalle app della home. */
+    fun showNotifApps(mode: NotifApps) =
+        copy(notifApps = mode, notifPicked = if (mode == NotifApps.PICKED) notifPicked ?: homePackages else notifPicked)
+
+    fun toggleNotifApp(id: String) = notifPicked.orEmpty().let { copy(notifPicked = if (id in it) it - id else it + id) }
+
+    /** Dimentica un'app disinstallata. */
+    fun uninstalled(key: String) = removeFromHome(key).let { it.copy(notifPicked = it.notifPicked?.minus(packageId(key))) }
 
     fun sanitized(): Config {
         val known = blocks.distinctBy { it.type }
@@ -312,6 +339,12 @@ data class Config(
     )
 }
 
+/** Pacchetto e profilo di un'app: le notifiche non dicono da quale delle sue voci arrivano. */
+fun packageId(pkg: String, user: Long) = "$pkg#$user"
+
+/** Come sopra, dalla chiave "pacchetto/attività#profilo". */
+fun packageId(key: String) = key.substringBefore('/') + "#" + key.substringAfterLast('#')
+
 fun isSearchUrl(s: String) = (s.startsWith("https://") || s.startsWith("http://")) && "%s" in s
 
 fun <T> List<T>.moved(index: Int, delta: Int): List<T> {
@@ -327,12 +360,17 @@ data class ExportFile(val version: Int = 1, val theme: Theme? = null, val config
 val json = Json { ignoreUnknownKeys = true; coerceInputValues = true; prettyPrint = true; encodeDefaults = true }
 
 fun decodeConfig(text: String?): Config =
-    text?.let { runCatching { json.decodeFromString<Config>(it).sanitized() }.getOrNull() } ?: Config()
+    text?.let { runCatching { json.decodeFromString<Config>(it).keepNotifications(json.parseToJsonElement(it).jsonObject).sanitized() }.getOrNull() } ?: Config()
+
+/** Prima di [Config.notifApps] si vedevano le notifiche di tutte le app: chi le usava continua così. */
+private fun Config.keepNotifications(saved: JsonObject?) =
+    if (saved != null && "notifApps" !in saved && (notifCount || listCount || notifSection || notifPanel)) copy(notifApps = NotifApps.ALL) else this
 
 /** Restituisce la configurazione aggiornata, o null se il file non è valido. */
 fun importInto(current: Config, text: String): Config? {
     val f = runCatching { json.decodeFromString<ExportFile>(text) }.getOrNull() ?: return null
-    return (f.config ?: f.theme?.let { current.copy(theme = it) })?.sanitized()
+    val saved = json.parseToJsonElement(text).jsonObject["config"] as? JsonObject
+    return (f.config?.keepNotifications(saved) ?: f.theme?.let { current.copy(theme = it) })?.sanitized()
 }
 
 fun normalize(s: String): String =
