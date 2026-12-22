@@ -50,7 +50,7 @@ class PrivateTest {
             max = 99, folders = listOf("/Download/", "../etc", "Documents/Lavoro", "", "Download"),
             lock = LockStyle(text = "  ", size = 999, gap = -1),
         ).sanitized()
-        assertEquals(Source.entries.toSet(), p.sources.map { it.source }.toSet())
+        assertEquals(Source.entries.toSet(), p.sources.map { it.kind }.toSet())
         assertEquals(listOf(Source.FILES, Source.APPS), p.active)
         assertEquals(MAX_PER_SOURCE, p.max)
         assertEquals(listOf("Download", "Documents/Lavoro"), p.folders)
@@ -63,6 +63,13 @@ class PrivateTest {
         assertEquals(BlockType.LOCK, c.blocks.last().type)
         assertEquals(listOf(Source.APPS), c.privateSearch.active)
         assertEquals(PrivateSearch(), decodeConfig("{}").privateSearch)
+    }
+
+    @Test fun `una fonte che non esiste più non rende illeggibile la configurazione`() {
+        val c = decodeConfig("""{"theme":{"size":20},"privateSearch":{"sources":[{"source":"MEDIA","on":true},{"source":"FILES","on":true}]}}""")
+        assertEquals(20, c.theme.size)
+        assertEquals(listOf(Source.FILES, Source.APPS), c.privateSearch.active)
+        assertEquals(Source.entries.map { it.name }.toSet(), c.privateSearch.sources.map { it.source }.toSet())
     }
 
     @Test fun `spostare una riga salta quelle nascoste`() {

@@ -13,13 +13,17 @@ enum class Source(val label: String, val head: String) {
     CONTACTS("contatti", "contatti"),
     CALENDAR("calendario", "calendario"),
     FILES("file e download", "file"),
-    MEDIA("foto e video", "foto e video"),
     SHORTCUTS("azioni rapide", "azioni rapide"),
     APP_SEARCH("cerca in un'app", "cerca in un'app"),
 }
 
+/** [source] è il nome di una [Source]: una fonte tolta in una versione successiva non rende il file illeggibile. */
 @Serializable
-data class SourceOn(val source: Source, val on: Boolean = false)
+data class SourceOn(val source: String, val on: Boolean = false) {
+    constructor(s: Source, on: Boolean = false) : this(s.name, on)
+
+    val kind get() = Source.entries.firstOrNull { it.name == source }
+}
 
 /** Accese solo le app: ogni altra fonte chiede il suo permesso quando la si accende. */
 val DEFAULT_SOURCES = Source.entries.map { SourceOn(it, it == Source.APPS) }
@@ -60,16 +64,16 @@ data class PrivateSearch(
     val searchApps: List<String>? = null,
     val lock: LockStyle = LockStyle(),
 ) {
-    fun isOn(s: Source) = sources.any { it.source == s && it.on }
+    fun isOn(s: Source) = sources.any { it.kind == s && it.on }
 
-    val active get() = sources.filter { it.on }.map { it.source }
+    val active get() = sources.filter { it.on }.mapNotNull { it.kind }
 
-    fun set(s: Source, on: Boolean) = copy(sources = sources.map { if (it.source == s) it.copy(on = on) else it })
+    fun set(s: Source, on: Boolean) = copy(sources = sources.map { if (it.kind == s) it.copy(on = on) else it })
 
-    fun move(s: Source, delta: Int) = copy(sources = sources.moved(sources.indexOfFirst { it.source == s }, delta))
+    fun move(s: Source, delta: Int) = copy(sources = sources.moved(sources.indexOfFirst { it.kind == s }, delta))
 
     fun sanitized(): PrivateSearch {
-        val known = sources.distinctBy { it.source }
+        val known = sources.filter { it.kind != null }.distinctBy { it.source }
         return copy(
             sources = known + DEFAULT_SOURCES.filter { d -> known.none { it.source == d.source } },
             max = max.coerceIn(1, MAX_PER_SOURCE),

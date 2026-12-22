@@ -104,7 +104,7 @@ fun PrivatePage(m: LauncherModel, show: (Sheet) -> Unit) {
 
     Tip("È un filtro di comodità, non una protezione: chi ha il telefono sbloccato può comunque aprire Contatti, Galleria o i file.")
     if (!lock.ready) {
-        Tip("In modalità privata la ricerca della home trova anche contatti, eventi, file, foto e azioni delle app. Si entra scrivendo un comando nella ricerca e si esce con il lucchetto aperto.")
+        Tip("In modalità privata la ricerca della home trova anche contatti, eventi, file e azioni delle app. Si entra scrivendo un comando nella ricerca e si esce con il lucchetto aperto.")
         MenuLine("attiva con una password del launcher") { show(Sheet.SetPassword()) }
         MenuLine("attiva con il blocco del telefono") { useDevice() }
         Tip("Dopo l'attivazione questa pagina compare solo in modalità privata.")
@@ -132,7 +132,9 @@ fun PrivatePage(m: LauncherModel, show: (Sheet) -> Unit) {
     }
 
     Head("fonti")
-    ps.sources.forEach { (s, on) ->
+    ps.sources.forEach { so ->
+        val s = so.kind ?: return@forEach
+        val on = so.on
         key(s) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Line(look.check(on, s.label), Modifier.weight(1f).padding(vertical = 4.dp), align = TextAlign.Start) {
