@@ -2,18 +2,14 @@ package io.github.termlauncher
 
 import android.annotation.SuppressLint
 import android.app.role.RoleManager
-import android.content.Context
 import android.content.Intent
 import android.content.pm.LauncherActivityInfo
 import android.content.pm.LauncherApps
 import android.graphics.Color as AndroidColor
-import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
-import android.view.ContextThemeWrapper
-import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -165,36 +161,14 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private fun typeface(context: Context, theme: Theme, user: Typeface?): Typeface {
-    val base = when (theme.font) {
-        "system" -> systemFont(context)
-        "sans-serif" -> Typeface.SANS_SERIF
-        "serif" -> Typeface.SERIF
-        "file" -> user ?: Typeface.MONOSPACE
-        else -> Typeface.MONOSPACE
-    }
-    return when {
-        theme.weight == 400 -> base
-        Build.VERSION.SDK_INT >= 28 -> Typeface.create(base, theme.weight, false)
-        else -> Typeface.create(base, if (theme.weight >= 600) Typeface.BOLD else Typeface.NORMAL)
-    }
-}
-
-/** Il font del tema del dispositivo. Su Samsung Typeface.DEFAULT è Roboto, non il carattere usato dal sistema. */
-private fun systemFont(context: Context): Typeface {
-    val view = TextView(ContextThemeWrapper(context, android.R.style.Theme_DeviceDefault))
-    view.setTextAppearance(android.R.style.TextAppearance_DeviceDefault)
-    return view.typeface ?: Typeface.DEFAULT
-}
-
 @Composable
 fun Root(m: LauncherModel, setBars: (Boolean) -> Unit, openNotifications: () -> Unit, configure: (LauncherActivityInfo) -> Unit, requestDefault: () -> Unit) {
     val theme = m.config.theme
     val context = LocalContext.current
-    val userFont = m.userFont
-    val look = remember(theme, userFont, context) { Look(theme, FontFamily(typeface(context, theme, userFont))) }
+    val fonts = m.userFonts
+    val look = remember(theme, fonts, context) { Look(theme, FontFamily(typeface(context, theme.font, theme.weight, fonts))) }
     val listTheme = m.config.listTheme
-    val listLook = remember(listTheme, userFont, context) { Look(listTheme, FontFamily(typeface(context, listTheme, userFont))) }
+    val listLook = remember(listTheme, fonts, context) { Look(listTheme, FontFamily(typeface(context, listTheme.font, listTheme.weight, fonts))) }
     val light = look.background.luminance() > 0.4f
     LaunchedEffect(light) { setBars(light) }
     val window = LocalActivity.current?.window
@@ -212,7 +186,7 @@ fun Root(m: LauncherModel, setBars: (Boolean) -> Unit, openNotifications: () -> 
         Box(Modifier.fillMaxSize().background(look.background).safeDrawingPadding().padding(horizontal = 20.dp)) {
             when (screen) {
                 Screen.HOME -> Home(
-                    m, { screen = Screen.DRAWER }, { openSettings(null) }, openNotifications, { screen = Screen.NOTES }, { openSettings(Page.WEB) },
+                    m, { screen = Screen.DRAWER }, { openSettings(null) }, openNotifications, { screen = Screen.NOTES }, { openSettings(Page.WEATHER) },
                 ) { sheet = it }
                 Screen.NOTES -> NotesScreen(m, { screen = Screen.HOME }) { sheet = it }
                 Screen.DRAWER -> CompositionLocalProvider(LocalLook provides listLook) {

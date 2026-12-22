@@ -283,4 +283,31 @@ class ModelTest {
         assertEquals(GestureAction.NONE, broken.action(Gesture.LEFT))
         assertEquals(false, "SCUOTI" in broken.gestures)
     }
+
+    @Test fun `il font caricato delle versioni precedenti diventa uno dei font caricati`() {
+        assertEquals(LEGACY_FONT, Theme(font = "file").sanitized().font)
+        assertEquals("file:Inter.ttf", Theme(font = "file:Inter.ttf").sanitized().font)
+        assertEquals("casual", Theme(font = "casual").sanitized().font)
+        assertEquals(Theme().font, Theme(font = "boh").sanitized().font)
+        assertEquals(Theme().font, Theme(font = USER_FONT).sanitized().font)
+    }
+
+    @Test fun `nomi dei font`() {
+        assertEquals("di sistema", fontLabel("system"))
+        assertEquals("JetBrains Mono", fontLabel("file:JetBrains Mono.TTF"))
+        assertEquals("font caricato", fontLabel(LEGACY_FONT))
+        assertEquals("a_b_c.ttf", fontFileName("a/b:c.ttf"))
+        assertEquals("font", fontFileName(null))
+        assertEquals("_x.ttf", fontFileName("../x.ttf"))
+    }
+
+    @Test fun `eliminando un font ogni stile torna al suo font di partenza`() {
+        val mine = "file:Mio.ttf"
+        val c = Config().applyStyle("libro").let { it.copy(theme = it.theme.copy(font = mine)) }.applyStyle("terminale")
+            .let { it.copy(theme = it.theme.copy(font = mine)) }
+        val clean = c.withoutFont(mine)
+        assertEquals("monospace", clean.theme.font)
+        assertEquals("serif", clean.themes.getValue("libro").font)
+        assertEquals(c, c.withoutFont("file:Altro.ttf"))
+    }
 }

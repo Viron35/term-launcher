@@ -32,6 +32,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -39,9 +41,19 @@ import kotlin.math.abs
 
 private class Ask(val title: String, val initial: String, val tip: String? = null, val swatches: Boolean = false, val ok: (String) -> Boolean)
 
-enum class Page(val title: String) {
-    LOOK("stile, colori e font"), HOME("home"), GESTURES("gesti"), LIST("tutte le app"), NOTES("notifiche"), WEB("meteo e ricerca"),
-    PRIVATE("ricerca privata"), SYSTEM("sistema, file e aggiornamenti")
+/** Elenco con tutte le scelte, al posto di far girare i valori a ogni tocco. Con [custom] l'ultima voce fa scrivere un valore a mano. */
+private class Choose(
+    val title: String, val options: List<String>, val current: Int,
+    val custom: String? = null, val onCustom: () -> Unit = {}, val pick: (Int) -> Unit,
+)
+
+/** Conferma prima di un'azione che fa perdere qualcosa. */
+private class Confirm(val title: String, val tip: String, val action: String, val run: () -> Unit)
+
+/** Le pagine con [parent] non stanno nell'elenco: ci si arriva da una riga di quella pagina, e "indietro" ci riporta. */
+enum class Page(val title: String, val parent: Page? = null) {
+    LOOK("stile e colori"), TEXT("testo"), FONT("font", TEXT), HOME("home"), GESTURES("gesti"), LIST("tutte le app"),
+    NOTES("notifiche"), SEARCH("ricerca"), WEATHER("meteo"), PRIVATE("ricerca privata"), SYSTEM("sistema"),
 }
 
 internal val ALIGN_NAMES = listOf("sinistra", "centro", "destra")
@@ -52,24 +64,38 @@ internal fun yes(on: Boolean) = if (on) "sì" else "no"
 
 private val PREFIXES = listOf("", "> ", "$ ", "./", "- ")
 
+private val WEIGHT_NAMES = mapOf(300 to "leggero", 400 to "normale", 500 to "medio", 700 to "grassetto")
+
 /** Con [start] si apre una pagina precisa e "indietro" esce subito dalle impostazioni. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Settings(m: LauncherModel, listLook: Look, start: Page?, close: () -> Unit, requestDefault: () -> Unit, show: (Sheet) -> Unit) {
     val look = LocalLook.current
+    val context = LocalContext.current
     val c = m.config
     val t = c.theme
     var page by remember { mutableStateOf(start) }
-    val back = { if (page == start) close() else page = null }
+    val back = { val p = page; if (p == start) close() else page = p?.parent }
     BackHandler(onBack = back)
     var ask by remember { mutableStateOf<Ask?>(null) }
+    var choose by remember { mutableStateOf<Choose?>(null) }
+    var confirm by remember { mutableStateOf<Confirm?>(null) }
+    // Il font che si sta provando nell'anteprima: diventa quello del tema solo con "applica". null: quello in uso.
+    var trialFont by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(page) { trialFont = null }
     // Attivata, la pagina della modalità privata si vede solo da dentro: chi apre le impostazioni non deve scoprirla.
     val privateShown = !m.lock.ready || m.privateMode
     LaunchedEffect(privateShown) { if (!privateShown && page == Page.PRIVATE) page = null }
     val exportTheme = rememberLauncherForActivityResult(CreateDocument("application/json")) { it?.let { u -> m.export(u, true) } }
     val exportAll = rememberLauncherForActivityResult(CreateDocument("application/json")) { it?.let { u -> m.export(u, false) } }
-    val import = rememberLauncherForActivityResult(OpenDocument()) { it?.let(m::import) }
-    val font = rememberLauncherForActivityResult(OpenDocument()) { it?.let(m::importFont) }
+    val import = rememberLauncherForActivityResult(OpenDocument()) { uri ->
+        if (uri != null) confirm = Confirm(
+            "importa",
+            "Il file sostituisce le scelte attuali: un tema solo lo stile, una configurazione completa tutto. Per tenerle, esporta prima.",
+            "importa",
+        ) { m.import(uri) }
+    }
+    val font = rememberLauncherForActivityResult(OpenDocument()) { uri -> uri?.let(m::importFont)?.let { trialFont = it } }
     val location = rememberLauncherForActivityResult(RequestPermission()) { ok ->
         if (ok) m.setAutoLocation(true) else m.toast("permesso di posizione negato")
     }
@@ -81,12 +107,32 @@ fun Settings(m: LauncherModel, listLook: Look, start: Page?, close: () -> Unit, 
 
     Column(Modifier.fillMaxSize().padding(top = 12.dp)) {
         Line(look.backTo(page?.title ?: "impostazioni"), Modifier.fillMaxWidth(), accent = true, align = TextAlign.Start, onClick = back)
-        if (page == Page.LOOK || page == Page.HOME) Preview(look)
-        if (page == Page.LIST) Preview(listLook)
+        when (page) {
+            Page.LOOK, Page.TEXT -> Preview(look)
+            Page.LIST -> Preview(listLook)
+            Page.FONT -> {
+                val trial = trialFont ?: t.font
+                val fonts = m.userFonts
+                val trialLook = remember(trial, t, fonts, context) { Look(t.copy(font = trial), FontFamily(typeface(context, trial, t.weight, fonts))) }
+                Preview(trialLook, fontLabel(trial), sample = true)
+                if (trial == t.font) Tip("Tocca un font per provarlo nell'anteprima: si usa solo dopo averlo applicato.")
+                else Row(Modifier.padding(vertical = 4.dp)) {
+                    Choice("applica", accent = true) { m.theme { it.copy(font = trial) }; page = Page.TEXT }
+                    Choice("annulla", accent = false) { trialFont = null }
+                }
+            }
+            else -> {}
+        }
         key(page) {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                 when (page) {
-                    null -> Page.entries.filter { it != Page.PRIVATE || privateShown }.forEach { p -> Row2(p.title + if (p == Page.SYSTEM) m.updateMark else "", "›") { page = p } }
+                    null -> {
+                        // Senza, widget e "Aggiungi a schermata Home" non funzionano: deve vedersi subito.
+                        if (!m.isDefault) Row2("launcher predefinito", "no, imposta", requestDefault)
+                        Page.entries.filter { it.parent == null && (it != Page.PRIVATE || privateShown) }.forEach { p ->
+                            Row2(p.title + if (p == Page.SYSTEM) m.updateMark else "", "›") { page = p }
+                        }
+                    }
                     Page.LOOK -> {
                         Head("stile")
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -95,8 +141,14 @@ fun Settings(m: LauncherModel, listLook: Look, start: Page?, close: () -> Unit, 
                                 Line(look.selected(on, s.style), Modifier.padding(vertical = 4.dp), accent = on) { m.update { it.applyStyle(s.style) } }
                             }
                         }
-                        Row2("ripristina questo stile", "...") { m.update { it.resetStyle() } }
                         Row2("scritte e riquadri", if (look.plain) "semplici" else "da terminale") { m.theme { it.copy(deco = Deco.entries.after(it.deco)) } }
+                        Row2("ripristina lo stile ${t.style}", "...") {
+                            confirm = Confirm(
+                                "ripristina lo stile ${t.style}",
+                                "Colori, font, testo e spazi tornano com'erano nello stile originale: le modifiche fatte si perdono.",
+                                "ripristina",
+                            ) { m.update { it.resetStyle() } }
+                        }
 
                         Head("colori")
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -111,25 +163,24 @@ fun Settings(m: LauncherModel, listLook: Look, start: Page?, close: () -> Unit, 
                         Row2("sfondo", t.background) { askColor("sfondo", t.background) { th, v -> th.copy(background = v) } }
                         Row2("accento", t.accent) { askColor("accento", t.accent) { th, v -> th.copy(accent = v) } }
 
-                        Head("font")
-                        Row2("font", if (t.font == "system") "di sistema" else t.font) {
-                            val fonts = if (m.userFont == null) FONTS - "file" else FONTS
-                            m.theme { it.copy(font = fonts.after(it.font)) }
+                        Head("telefono")
+                        Row2("barra di stato", if (c.hideStatusBar) "nascosta" else "visibile") { m.update { it.copy(hideStatusBar = !it.hideStatusBar) } }
+                        Row2("sfondo del telefono come il tema", yes(c.lockWallpaper)) {
+                            if (c.lockWallpaper) m.update { it.copy(lockWallpaper = false) } else show(Sheet.LockWallpaper)
                         }
-                        Row2("carica font", ".ttf / .otf") { font.launch(arrayOf("*/*")) }
+                    }
+                    Page.TEXT -> {
+                        Row2("font", fontLabel(t.font) + " ›") { page = Page.FONT }
+                        TextOptions(t, { choose = it }) { m.theme(it) }
+                    }
+                    Page.FONT -> FontList(m, trialFont ?: t.font, { trialFont = it }, { font.launch(arrayOf("*/*")) }) { f ->
+                        confirm = Confirm(
+                            "elimina ${fontLabel(f)}",
+                            "Il font si cancella dal telefono. Gli stili che lo usano tornano al font con cui erano nati.",
+                            "elimina",
+                        ) { m.deleteFont(f); trialFont = null }
                     }
                     Page.HOME -> {
-                        Row2("aggiungi un collegamento web", "+") { show(Sheet.NewLink) }
-                        Row2("aggiungi un widget", "+") { show(Sheet.PickWidget) }
-                        Tip("Per spostare una riga tienila premuta nella home e scegli \"posizione e spazi\".")
-
-                        TextOptions(t) { m.theme(it) }
-
-                        Head("ora e data")
-                        Stepper("dimensione ora", t.timeSp) { d -> m.theme { it.copy(timeSize = it.timeSp + 2 * d).sanitized() } }
-                        Stepper("dimensione data", t.dateSp) { d -> m.theme { it.copy(dateSize = it.dateSp + 2 * d).sanitized() } }
-                        Row2("ora su una riga propria", yes(t.bigClock)) { m.theme { it.copy(bigClock = !it.bigClock, timeSize = it.timeSp) } }
-
                         Head("righe")
                         // Il lucchetto si vede solo in modalità privata, come la sua riga qui.
                         val hiddenBlocks = if (m.privateMode) emptySet() else setOf(BlockType.LOCK)
@@ -142,12 +193,17 @@ fun Settings(m: LauncherModel, listLook: Look, start: Page?, close: () -> Unit, 
                                 Key("↓") { m.update { it.moveBlock(b.type, 1, hiddenBlocks) } }
                             }
                         }
-                        Row2("contenuto", if (c.bottom) "in basso" else "in alto") { m.update { it.copy(bottom = !it.bottom) } }
+                        Row2("posizione delle righe", if (c.bottom) "in basso" else "in alto") { m.update { it.copy(bottom = !it.bottom) } }
 
-                        Row2("nascondi la barra di stato", yes(c.hideStatusBar)) { m.update { it.copy(hideStatusBar = !it.hideStatusBar) } }
-                        Row2("sfondo del telefono come il tema", yes(c.lockWallpaper)) {
-                            if (c.lockWallpaper) m.update { it.copy(lockWallpaper = false) } else show(Sheet.LockWallpaper)
-                        }
+                        Head("ora e data")
+                        Stepper("dimensione ora", t.timeSp) { d -> m.theme { it.copy(timeSize = it.timeSp + 2 * d).sanitized() } }
+                        Stepper("dimensione data", t.dateSp) { d -> m.theme { it.copy(dateSize = it.dateSp + 2 * d).sanitized() } }
+                        Row2("ora su una riga propria", yes(t.bigClock)) { m.theme { it.copy(bigClock = !it.bigClock, timeSize = it.timeSp) } }
+
+                        Head("aggiungi")
+                        Row2("collegamento web", "+") { show(Sheet.NewLink) }
+                        Row2("widget", "+") { show(Sheet.PickWidget) }
+                        Tip("Per spostare una riga tienila premuta nella home e scegli \"posizione e spazi\".")
                     }
                     Page.GESTURES -> {
                         Gesture.entries.forEach { g -> Row2(g.label, m.label(c.action(g))) { show(Sheet.PickAction(g)) } }
@@ -157,7 +213,10 @@ fun Settings(m: LauncherModel, listLook: Look, start: Page?, close: () -> Unit, 
                         Row2("aspetto", if (c.list == null) "come la home" else "separato") {
                             m.update { it.copy(list = if (it.list == null) ListStyle(it.theme) else null) }
                         }
-                        if (c.list != null) TextOptions(c.listTheme) { change -> m.update { it.copy(list = ListStyle(change(it.listTheme))) } }
+                        if (c.list != null) {
+                            Head("testo e spazi")
+                            TextOptions(c.listTheme, { choose = it }) { change -> m.update { it.copy(list = ListStyle(change(it.listTheme))) } }
+                        }
                         Row2("barra delle lettere", yes(c.letterBar)) { m.update { it.copy(letterBar = !it.letterBar) } }
 
                         val hidden = m.apps.filter { it.key in c.hidden }
@@ -176,7 +235,11 @@ fun Settings(m: LauncherModel, listLook: Look, start: Page?, close: () -> Unit, 
                         val panel = Gesture.entries.filter { c.action(it)?.launcher == LauncherAction.NOTES }
                         Row2("pannello notifiche", panel.joinToString { it.label }.ifEmpty { "nessun gesto" }) { page = Page.GESTURES }
 
-                        Row2("app con notifiche", c.notifApps.label) { m.update { it.showNotifApps(NotifApps.entries.after(it.notifApps)) } }
+                        Row2("app con notifiche", c.notifApps.label) {
+                            choose = Choose("app con notifiche", NotifApps.entries.map { it.label }, c.notifApps.ordinal) { i ->
+                                m.update { it.showNotifApps(NotifApps.entries[i]) }
+                            }
+                        }
                         when (c.notifApps) {
                             NotifApps.HOME -> Tip("Contano anche le app nelle cartelle. Le altre notifiche restano nella tendina di Android.")
                             NotifApps.ALL -> {}
@@ -186,18 +249,12 @@ fun Settings(m: LauncherModel, listLook: Look, start: Page?, close: () -> Unit, 
                             }
                         }
                     }
-                    Page.WEB -> {
-                        Head("meteo")
-                        Row2("città", c.city?.name ?: "da scegliere") { show(Sheet.PickCity) }
-                        Row2("posizione automatica", if (c.autoLocation) "sì" else "no") {
-                            if (c.autoLocation) m.setAutoLocation(false) else location.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
-                        }
-                        Row2("app da aprire", c.weatherApp?.let { m.byKey[it]?.label } ?: "nessuna") { show(Sheet.PickWeatherApp) }
-                        Tip("È l'app che si apre toccando il meteo nella home. Senza, si apre questa pagina. Dati: open-meteo.com.")
-
-                        Head("ricerca nella home")
-                        Row2("posizione della ricerca", c.searchPlace.label) {
-                            m.update { it.copy(searchPlace = SearchPlace.entries.after(it.searchPlace), searchShift = 0) }
+                    Page.SEARCH -> {
+                        Row2("posizione", c.searchPlace.label) {
+                            choose = Choose("posizione della ricerca", SearchPlace.entries.map { it.label }, c.searchPlace.ordinal) { i ->
+                                val place = SearchPlace.entries[i]
+                                if (place != c.searchPlace) m.update { it.copy(searchPlace = place, searchShift = 0) }
+                            }
                         }
                         if (c.searchPlace != SearchPlace.HOME) {
                             val move = { d: Int -> m.update { it.copy(searchShift = it.searchShift + 8 * d).sanitized() } }
@@ -210,17 +267,25 @@ fun Settings(m: LauncherModel, listLook: Look, start: Page?, close: () -> Unit, 
                             Tip("Vale mentre scrivi, nello spazio libero sopra la tastiera. Poi la home torna com'era.")
                         }
                         Row2("cerca sul web", if (c.webAbove) "sopra il campo" else "sotto il campo") { m.update { it.copy(webAbove = !it.webAbove) } }
-
-                        Head("ricerca web")
-                        val engine = ENGINES.firstOrNull { it.second == c.searchUrl }
-                        Row2("motore", engine?.first ?: "personalizzato") {
-                            m.update { it.copy(searchUrl = ENGINES.map { e -> e.second }.after(it.searchUrl)) }
+                        val engine = ENGINES.indexOfFirst { it.second == c.searchUrl }
+                        Row2("motore", ENGINES.getOrNull(engine)?.first ?: "personalizzato") {
+                            choose = Choose(
+                                "motore di ricerca", ENGINES.map { it.first }, engine, custom = "personalizzato...",
+                                onCustom = {
+                                    ask = Ask("indirizzo del motore di ricerca", c.searchUrl, "Metti %s al posto delle parole cercate.") { v ->
+                                        isSearchUrl(v).also { if (it) m.update { x -> x.copy(searchUrl = v) } else m.toast("serve un indirizzo http(s) con %s") }
+                                    }
+                                },
+                            ) { i -> m.update { it.copy(searchUrl = ENGINES[i].second) } }
                         }
-                        Row2("indirizzo personalizzato", "...") {
-                            ask = Ask("indirizzo del motore di ricerca", c.searchUrl, "Metti %s al posto delle parole cercate.") { v ->
-                                isSearchUrl(v).also { if (it) m.update { x -> x.copy(searchUrl = v) } else m.toast("serve un indirizzo http(s) con %s") }
-                            }
+                    }
+                    Page.WEATHER -> {
+                        Row2("città", c.city?.name ?: "da scegliere") { show(Sheet.PickCity) }
+                        Row2("posizione automatica", if (c.autoLocation) "sì" else "no") {
+                            if (c.autoLocation) m.setAutoLocation(false) else location.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
                         }
+                        Row2("app da aprire", c.weatherApp?.let { m.byKey[it]?.label } ?: "nessuna") { show(Sheet.PickWeatherApp) }
+                        Tip("È l'app che si apre toccando il meteo nella home. Senza, si apre questa pagina. Dati: open-meteo.com.")
                     }
                     Page.PRIVATE -> if (privateShown) PrivatePage(m, show)
                     Page.SYSTEM -> {
@@ -262,23 +327,71 @@ fun Settings(m: LauncherModel, listLook: Look, start: Page?, close: () -> Unit, 
             }
         }) { if (a.ok(it)) ask = null }
     }
+    choose?.let { ch ->
+        Panel(ch.title, { choose = null }) {
+            ch.options.forEachIndexed { i, o -> MenuLine(look.check(i == ch.current, o)) { choose = null; ch.pick(i) } }
+            ch.custom?.let { MenuLine(look.check(ch.current < 0, it)) { choose = null; ch.onCustom() } }
+        }
+    }
+    confirm?.let { cf ->
+        Panel(cf.title, { confirm = null }) {
+            Tip(cf.tip)
+            MenuLine(cf.action) { confirm = null; cf.run() }
+            MenuLine("annulla") { confirm = null }
+        }
+    }
 }
 
 @Composable
-private fun Preview(look: Look) = CompositionLocalProvider(LocalLook provides look) {
+private fun Preview(look: Look, title: String = "Anteprima", sample: Boolean = false) = CompositionLocalProvider(LocalLook provides look) {
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp).frame(look, 14.dp).padding(10.dp)) {
-        Line(look.folder("Anteprima"), Modifier.fillMaxWidth(), accent = true)
+        Line(look.folder(title), Modifier.fillMaxWidth(), accent = true)
         Line(look.theme.prefix + look.theme.format("Fotocamera"), Modifier.fillMaxWidth())
+        if (sample) {
+            Line(look.theme.prefix + look.theme.format("Impostazioni"), Modifier.fillMaxWidth())
+            // Maiuscole, accenti e cifre senza le lettere del tema, per vedere tutto il carattere.
+            Line("Aa Bb Gg Qq · àèéìòù · 0123456789", Modifier.fillMaxWidth())
+        }
+    }
+}
+
+/** Pulsante sotto l'anteprima di un font. */
+@Composable
+private fun Choice(text: String, accent: Boolean, onClick: () -> Unit) {
+    val look = LocalLook.current
+    Line(look.ui(text), Modifier.padding(end = 12.dp).frame(look).padding(horizontal = 14.dp, vertical = 6.dp), accent = accent, onClick = onClick)
+}
+
+/** Tutti i font, ognuno scritto con sé stesso. Toccarne uno lo mette nell'anteprima, senza cambiare il tema. */
+@Composable
+private fun FontList(m: LauncherModel, trial: String, pick: (String) -> Unit, load: () -> Unit, delete: (String) -> Unit) {
+    Head("di android")
+    SYSTEM_FONTS.forEach { (font, _) -> FontRow(m, font, font == trial) { pick(font) } }
+    Head("caricati")
+    if (m.userFonts.isEmpty()) Tip("Un font caricato da un file .ttf o .otf resta qui, pronto da scegliere quando vuoi.")
+    m.userFonts.keys.forEach { font -> FontRow(m, font, font == trial) { pick(font) } }
+    Row2("aggiungi da file", ".ttf / .otf", load)
+    if (isUserFont(trial) && trial in m.userFonts) Row2("elimina ${fontLabel(trial)}", "...") { delete(trial) }
+    Tip("I font caricati non finiscono nell'export: su un altro telefono vanno caricati di nuovo.")
+}
+
+@Composable
+private fun FontRow(m: LauncherModel, font: String, picked: Boolean, onClick: () -> Unit) {
+    val context = LocalContext.current
+    val look = LocalLook.current
+    val fonts = m.userFonts
+    val own = remember(font, look.theme, fonts, context) { Look(look.theme, FontFamily(typeface(context, font, look.theme.weight, fonts))) }
+    CompositionLocalProvider(LocalLook provides own) {
+        Row2(own.check(picked, fontLabel(font)), if (font == m.config.theme.font) "in uso" else "", onClick)
     }
 }
 
 /** Le scelte che la home e l'elenco di tutte le app possono avere diverse. */
 @Composable
-private fun TextOptions(t: Theme, set: ((Theme) -> Theme) -> Unit) {
+private fun TextOptions(t: Theme, choose: (Choose) -> Unit, set: ((Theme) -> Theme) -> Unit) {
     var custom by remember { mutableStateOf(false) }
-    Head("testo e spazi")
-    Row2("spessore", mapOf(300 to "leggero", 400 to "normale", 500 to "medio", 700 to "grassetto")[t.weight].orEmpty()) {
-        set { it.copy(weight = WEIGHTS.after(it.weight)) }
+    Row2("spessore", WEIGHT_NAMES[t.weight].orEmpty()) {
+        choose(Choose("spessore", WEIGHTS.map { WEIGHT_NAMES[it].orEmpty() }, WEIGHTS.indexOf(t.weight)) { i -> set { it.copy(weight = WEIGHTS[i]) } })
     }
     Stepper("dimensione", t.size) { d -> set { it.copy(size = it.size + d).sanitized() } }
     Stepper("spaziatura", t.spacing) { d -> set { it.copy(spacing = it.spacing + 2 * d).sanitized() } }
@@ -288,8 +401,14 @@ private fun TextOptions(t: Theme, set: ((Theme) -> Theme) -> Unit) {
     Row2("lettere", listOf("Originali", "minuscole", "MAIUSCOLE")[t.letterCase.ordinal]) {
         set { it.copy(letterCase = LetterCase.entries.after(it.letterCase)) }
     }
-    Row2("prefisso", t.prefix.ifEmpty { "nessuno" }) { set { it.copy(prefix = PREFIXES.after(it.prefix)) } }
-    Row2("prefisso personalizzato", "...") { custom = true }
+    Row2("prefisso", t.prefix.trim().ifEmpty { "nessuno" }) {
+        choose(
+            Choose(
+                "prefisso", PREFIXES.map { it.trim().ifEmpty { "nessuno" } }, PREFIXES.indexOf(t.prefix),
+                custom = "personalizzato...", onCustom = { custom = true },
+            ) { i -> set { it.copy(prefix = PREFIXES[i]) } },
+        )
+    }
     if (custom) Prompt("prefisso", t.prefix.trim(), { custom = false }, "Al massimo 7 caratteri. Lascia vuoto per toglierlo.") { v ->
         set { it.copy(prefix = if (v.isEmpty()) "" else v.take(7) + " ") }
         custom = false
