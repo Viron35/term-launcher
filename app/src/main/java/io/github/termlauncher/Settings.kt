@@ -232,8 +232,12 @@ fun Settings(m: LauncherModel, listLook: Look, start: Page?, close: () -> Unit, 
                             m.update { it.copy(updateCheck = !it.updateCheck) }
                             m.checkRelease()
                         }
-                        Row2(m.release?.let { "scarica la versione " + it.removePrefix("v") } ?: "controlla ora", "...") {
-                            if (m.release != null) m.openRelease() else m.checkRelease(manual = true)
+                        val progress = m.downloading
+                        Row2(
+                            m.release?.let { "scarica la versione " + it.removePrefix("v") } ?: "controlla ora",
+                            when { progress == null -> "..."; progress < 0 -> "attendi"; else -> "$progress%" },
+                        ) {
+                            if (m.release != null) m.downloadRelease() else m.checkRelease(manual = true)
                         }
 
                         Head("file")

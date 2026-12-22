@@ -4,6 +4,8 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <!-- Installa l'aggiornamento scaricato quando lo si chiede dalle impostazioni. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Alcuni orologi, come quello Samsung, lo richiedono per aprire l'elenco delle sveglie. -->
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <uses-permission android:name="android.permission.SET_WALLPAPER" />
@@ -72,7 +74,7 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
-        <!-- Apre i file trovati dalla modalità privata con l'app predefinita. -->
+        <!-- Apre i file trovati dalla modalità privata con l'app predefinita e passa gli aggiornamenti all'installatore. -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"

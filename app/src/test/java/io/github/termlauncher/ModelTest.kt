@@ -148,7 +148,22 @@ class ModelTest {
     @Test fun `versioni nuove`() {
         listOf("v0.3.1", "0.10.0", "v1.0").forEach { assertEquals(it, true, isNewer(it, "0.3.0")) }
         listOf("v0.3.0", "v0.2.9", "0.3", "boh", "v1.0-beta", "").forEach { assertEquals(it, false, isNewer(it, "0.3.0")) }
-        assertEquals("v0.3.0", parseRelease("""{"tag_name":"v0.3.0","id":1}"""))
+        assertEquals(Release("v0.3.0", null), parseRelease("""{"tag_name":"v0.3.0","id":1}"""))
+    }
+
+    @Test fun `la release indica il suo APK`() {
+        val body = """{"tag_name":"v0.3.5","assets":[
+            {"name":"note.txt","browser_download_url":"https://github.com/x/note.txt"},
+            {"name":"term-launcher-0.3.5.apk","browser_download_url":"https://github.com/x/term-launcher-0.3.5.apk","size":1}
+        ]}"""
+        assertEquals(Release("v0.3.5", "https://github.com/x/term-launcher-0.3.5.apk"), parseRelease(body))
+        assertNull(parseRelease("""{"tag_name":"v1","assets":[{"name":"a.apk","browser_download_url":"http://x/a.apk"}]}""").apk)
+    }
+
+    @Test fun `nella cache resta solo l'APK della versione da installare`() {
+        val names = listOf("term-launcher-0.3.4.apk", "term-launcher-0.3.5.apk", "term-launcher-0.3.5.apk.part")
+        assertEquals(listOf("term-launcher-0.3.4.apk", "term-launcher-0.3.5.apk.part"), staleUpdates(names, "v0.3.5"))
+        assertEquals(names, staleUpdates(names, null))
     }
 
     @Test fun `dimensione di ora e data`() {

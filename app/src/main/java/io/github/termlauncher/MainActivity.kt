@@ -147,6 +147,7 @@ class MainActivity : ComponentActivity() {
         model.checkDefault()
         model.refreshWeather()
         model.checkRelease()
+        model.resumeInstall()
     }
 
     private fun setBars(light: Boolean) {
