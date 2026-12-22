@@ -23,6 +23,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.os.UserHandle
 import android.os.UserManager
+import android.provider.OpenableColumns
 import android.service.notification.NotificationListenerService
 import android.telecom.TelecomManager
 import android.util.Log
@@ -63,7 +64,7 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("launcher", 0)
     private val launcherApps = app.getSystemService(LauncherApps::class.java)
     private val users = app.getSystemService(UserManager::class.java)
-    private val fontFile = File(app.filesDir, "font")
+    private val fontsDir = File(app.filesDir, "fonts")
 
     var config by mutableStateOf(decodeConfig(prefs.getString("config", null)))
         private set
@@ -74,7 +75,8 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
         private set
     var weatherFailed by mutableStateOf(false)
         private set
-    var userFont by mutableStateOf(loadFont(fontFile))
+    /** I font caricati dall'utente, per valore nel tema ([USER_FONT] seguito dal nome del file), in ordine alfabetico. */
+    var userFonts by mutableStateOf(loadFonts())
         private set
 
     /** Collegamento che un'altra app chiede di mettere nella home, in attesa di conferma. */
@@ -782,14 +784,48 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
         toast("importato")
     }
 
-    fun importFont(uri: Uri) {
+    /** Aggiunge un font a quelli caricati, senza usarlo; restituisce il suo valore per il tema, o null se il file non è un font. */
+    fun importFont(uri: Uri): String? {
+        val name = fontFileName(
+            runCatching {
+                app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                    ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+            }.getOrNull(),
+        )
         val tmp = File(app.cacheDir, "font")
         runCatching { app.contentResolver.openInputStream(uri)!!.use { i -> tmp.outputStream().use { i.copyTo(it) } } }
-        if (loadFont(tmp) == null) return toast("font non valido")
-        tmp.copyTo(fontFile, overwrite = true)
+        if (loadFont(tmp) == null) {
+            tmp.delete()
+            toast("font non valido")
+            return null
+        }
+        fontsDir.mkdirs()
+        // Un font con lo stesso nome viene sostituito: di solito è lo stesso file caricato di nuovo.
+        tmp.copyTo(File(fontsDir, name), overwrite = true)
         tmp.delete()
-        userFont = loadFont(fontFile)
-        theme { it.copy(font = "file") }
+        userFonts = loadFonts()
+        return USER_FONT + name
+    }
+
+    /** Elimina un font caricato; gli stili che lo usavano tornano al font del loro stile di partenza. */
+    fun deleteFont(font: String) {
+        val file = File(fontsDir, font.removePrefix(USER_FONT))
+        if (!isUserFont(font) || file.parentFile != fontsDir) return
+        file.delete()
+        update { it.withoutFont(font) }
+        userFonts = loadFonts()
+    }
+
+    private fun loadFonts(): Map<String, Typeface> {
+        // Il font unico delle versioni precedenti diventa uno dei font caricati.
+        val legacy = File(app.filesDir, "font")
+        if (legacy.exists()) {
+            fontsDir.mkdirs()
+            legacy.renameTo(File(fontsDir, LEGACY_FONT.removePrefix(USER_FONT)))
+        }
+        val collator = Collator.getInstance()
+        return fontsDir.listFiles().orEmpty().filter { it.isFile }.sortedWith { a, b -> collator.compare(a.name, b.name) }
+            .mapNotNull { f -> loadFont(f)?.let { USER_FONT + f.name to it } }.toMap()
     }
 
     private fun loadFont(f: File): Typeface? =

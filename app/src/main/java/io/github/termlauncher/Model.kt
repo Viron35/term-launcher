@@ -54,7 +54,7 @@ data class Theme(
     val text: String = "#33FF66",
     val background: String = "#000000",
     val accent: String = "#B6FFC8",
-    /** Uno di [FONTS]: "system" è il font impostato nel telefono, "file" quello caricato dall'utente. */
+    /** Uno di [SYSTEM_FONTS], oppure [USER_FONT] seguito dal nome di un font caricato. */
     val font: String = "monospace",
     val size: Int = 18,
     val spacing: Int = 8,
@@ -80,7 +80,11 @@ data class Theme(
             text = if (isHexColor(text)) text else d.text,
             background = if (isHexColor(background)) background else d.background,
             accent = if (isHexColor(accent)) accent else d.accent,
-            font = if (font in FONTS) font else d.font,
+            font = when {
+                font == "file" -> LEGACY_FONT
+                isUserFont(font) || SYSTEM_FONTS.any { it.first == font } -> font
+                else -> d.font
+            },
             size = size.coerceIn(10, 40),
             spacing = spacing.coerceIn(0, 32),
             timeSize = if (timeSize <= 0) 0 else timeSize.coerceIn(INFO_SIZES),
@@ -114,8 +118,6 @@ data class ListStyle(
 }
 
 val INFO_SIZES = 10..120
-
-val FONTS = listOf("monospace", "system", "sans-serif", "serif", "file")
 
 val WEIGHTS = listOf(300, 400, 500, 700)
 
