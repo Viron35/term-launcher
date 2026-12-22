@@ -133,11 +133,12 @@ Nessuna pubblicità e nessun account. I permessi servono solo se attivi la funzi
 - **Accesso alle notifiche**: numero accanto alle app, sezione "notifiche" e pannello. Le notifiche restano in memoria: non vengono salvate né inviate.
 - **Accessibilità**: blocco dello schermo con un gesto (Android 9 o successivo). Il servizio non legge le schermate.
 - **Posizione approssimativa**: meteo del luogo in cui ti trovi. In alternativa scrivi la città a mano.
+- **Installazione di app**: solo per installare un aggiornamento quando tocchi `scarica la versione x.y.z`. Android chiede di autorizzarla la prima volta.
 - **Contatti, telefono, calendario, accesso a tutti i file, impronta**: solo per la modalità privata, ciascuno quando accendi la fonte che lo usa. Non escono dal telefono. La password è salvata come hash e, come i comandi, non finisce nell'export.
 
 Se Android blocca notifiche o accessibilità: informazioni app, menu ⋮, "Consenti impostazioni con limitazioni".
 
-Il launcher si collega a Internet per due cose: il meteo, chiesto a Open-Meteo, e il controllo aggiornamenti, spento finché non lo attivi. Il controllo chiede a GitHub il numero dell'ultima versione una volta al giorno e, se è più nuova, mostra `[*]` accanto alle impostazioni. Non scarica né installa niente da solo.
+Il launcher si collega a Internet per due cose: il meteo, chiesto a Open-Meteo, e il controllo aggiornamenti, spento finché non lo attivi. Il controllo chiede a GitHub il numero dell'ultima versione una volta al giorno e, se è più nuova, mostra `[*]` accanto alle impostazioni. Scarica e installa un aggiornamento solo quando tocchi `scarica la versione x.y.z` in impostazioni → sistema: l'APK arriva dalla release su GitHub, si installa solo se ha la stessa firma di quello installato e dopo la tua conferma, e la configurazione resta com'è.
 
 ## Compilazione
 
