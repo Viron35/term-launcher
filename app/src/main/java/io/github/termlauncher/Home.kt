@@ -88,7 +88,10 @@ fun Home(
     val field = remember { FocusRequester() }
     // Aperta da un gesto: la riga compare anche se è spenta, finché non si chiude la ricerca.
     var searchAsked by remember { mutableStateOf(false) }
-    LaunchedEffect(searchAsked) { if (searchAsked) { field.requestFocus(); keyboard?.show() } }
+    // Legato a ogni richiesta, non al valore: reset() e il gesto cambiano searchAsked due volte prima di ricomporre,
+    // e uscendo con "indietro" dalla tastiera resta vero. Così il gesto riapre la ricerca ogni volta.
+    var searchRequests by remember { mutableIntStateOf(0) }
+    LaunchedEffect(searchRequests) { if (searchAsked) { field.requestFocus(); keyboard?.show() } }
     val reset = { focus.clearFocus(); keyboard?.hide(); if (query.isNotEmpty()) searchSession++; query = ""; searchAsked = false }
     val launch = { a: AppItem -> reset(); m.open(a) }
     val weather = { reset(); if (!m.openWeatherApp()) openWeather() }
@@ -100,7 +103,7 @@ fun Home(
             LauncherAction.APPS -> openDrawer()
             LauncherAction.NOTES -> openNotes()
             LauncherAction.SHADE -> openNotifications()
-            LauncherAction.SEARCH -> searchAsked = true
+            LauncherAction.SEARCH -> { searchAsked = true; searchRequests++ }
             LauncherAction.LOCK -> if (!LockService.lock()) show(Sheet.LockAccess)
             LauncherAction.SETTINGS -> openSettings()
             LauncherAction.WEATHER -> weather()
