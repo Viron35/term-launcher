@@ -34,6 +34,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
@@ -577,6 +578,101 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
 
     fun openRelease() = start(Intent(Intent.ACTION_VIEW, Uri.parse(RELEASES)))
 
+    private val updatesDir = File(app.cacheDir, "updates")
+
+    /** Avanzamento del download dell'aggiornamento in percentuale, -1 finché non si sa; null se non è in corso. */
+    var downloading by mutableStateOf<Int?>(null)
+        private set
+    private var downloadJob: Job? = null
+
+    // Dopo l'aggiornamento l'APK appena installato non serve più.
+    init { cleanUpdates() }
+
+    private fun cleanUpdates() {
+        val names = updatesDir.list() ?: return
+        staleUpdates(names.toList(), release).forEach { File(updatesDir, it).delete() }
+    }
+
+    /** Scarica l'APK dell'ultima versione e chiede ad Android di installarlo; senza APK nella release apre la pagina su GitHub. */
+    fun downloadRelease() {
+        if (downloadJob?.isActive == true) return
+        downloading = -1
+        downloadJob = viewModelScope.launch {
+            try {
+                val r = latestRelease()
+                release = newer(r.tag)
+                prefs.edit().putString("release", r.tag).putLong("releaseAt", System.currentTimeMillis()).apply()
+                val tag = release ?: return@launch toast("hai già l'ultima versione")
+                val url = r.apk ?: return@launch openRelease()
+                cleanUpdates()
+                val file = File(updatesDir, apkName(tag))
+                // Un APK già scaricato, per esempio prima di annullare l'installazione, non si riscarica.
+                if (!file.exists() || checkApk(file) != null) {
+                    file.delete()
+                    updatesDir.mkdirs()
+                    download(url, file) { downloading = it }
+                }
+                checkApk(file)?.let { problem ->
+                    file.delete()
+                    return@launch toast(problem, long = true)
+                }
+                install(file)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("term-launcher", "download dell'aggiornamento", e)
+                toast("download non riuscito, riprova")
+            } finally {
+                downloading = null
+            }
+        }
+    }
+
+    /** Null se [file] è un APK di term-launcher più nuovo di quello installato e con la stessa firma, altrimenti il motivo. */
+    private suspend fun checkApk(file: File): String? = withContext(Dispatchers.IO) {
+        val pm = app.packageManager
+        @Suppress("DEPRECATION")
+        val sign = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else 0
+        @Suppress("DEPRECATION")
+        val info = pm.getPackageArchiveInfo(file.path, sign) ?: return@withContext "l'APK scaricato non è valido"
+        if (info.packageName != app.packageName || !isNewer(info.versionName ?: "", BuildConfig.VERSION_NAME)) {
+            return@withContext "l'APK scaricato non è una versione più nuova"
+        }
+        if (Build.VERSION.SDK_INT >= 28) {
+            val theirs = info.signingInfo?.apkContentsSigners?.toSet()
+            val ours = pm.getPackageInfo(app.packageName, sign).signingInfo?.apkContentsSigners?.toSet()
+            // Android rifiuterebbe l'aggiornamento senza spiegare perché.
+            if (theirs != null && ours != null && theirs != ours) {
+                return@withContext "la firma è diversa da quella installata: esporta la configurazione e installa l'APK a mano"
+            }
+        }
+        null
+    }
+
+    private fun install(file: File) {
+        if (!app.packageManager.canRequestPackageInstalls()) {
+            // Va ricordato fuori dalla memoria: concedendo l'autorizzazione alcuni Android chiudono il launcher.
+            prefs.edit().putString("installPending", file.name).apply()
+            toast("consenti a term-launcher di installare app", long = true)
+            start(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${app.packageName}")))
+            return
+        }
+        val uri = FileProvider.getUriForFile(app, "${app.packageName}.files", file)
+        start(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+    }
+
+    /** Al ritorno dalla pagina che autorizza a installare app riprende l'installazione, senza riscaricare. */
+    fun resumeInstall() {
+        val name = prefs.getString("installPending", null) ?: return
+        prefs.edit().remove("installPending").apply()
+        val file = File(updatesDir, name)
+        when {
+            !file.exists() -> {}
+            app.packageManager.canRequestPackageInstalls() -> install(file)
+            else -> toast("senza autorizzazione l'aggiornamento non si installa")
+        }
+    }
+
     /** Automatico una volta al giorno se l'opzione è attiva; [manual] controlla subito e dice com'è andata. */
     fun checkRelease(manual: Boolean = false) {
         val now = System.currentTimeMillis()
@@ -584,7 +680,7 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
         if (!manual && (!config.updateCheck || now - prefs.getLong("releaseAt", 0) in 0 until UPDATE_INTERVAL)) return
         releaseJob = viewModelScope.launch {
             try {
-                val tag = latestRelease()
+                val tag = latestRelease().tag
                 release = newer(tag)
                 prefs.edit().putString("release", tag).putLong("releaseAt", now).apply()
                 if (manual) toast(release?.let { "versione ${it.removePrefix("v")} disponibile" } ?: "hai già l'ultima versione")
