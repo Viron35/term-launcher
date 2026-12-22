@@ -18,7 +18,7 @@ Un launcher Android fatto di testo: le app sono righe, non icone. Nasce in stile
 - **Pagine web** nella home e nelle cartelle, accanto alle app.
 - **Posizione libera**: ordine, spazio sopra e sotto, allineamento e distanza dal lato per ogni riga, oppure in fondo allo schermo.
 - **Ricerca dove vuoi**: mentre scrivi, campo e risultati possono stare in alto, al centro o appena sopra la tastiera.
-- **Modalità privata** (facoltativa): con una password o con il blocco del telefono la ricerca trova anche contatti, chat WhatsApp, eventi del calendario, file, foto, azioni rapide e ricerche dentro le app. Si entra con un comando scritto nella ricerca e si esce con il lucchetto aperto nella home.
+- **Modalità privata** (facoltativa): con una password o con il blocco del telefono la ricerca trova anche contatti, chat WhatsApp, eventi del calendario, file, azioni rapide e ricerche dentro le app. Si entra con un comando scritto nella ricerca e si esce con il lucchetto aperto nella home.
 - **Tutte le app** con filtro, barra delle lettere e, se vuoi, un aspetto diverso dalla home.
 - **Notifiche** (facoltative): numero accanto alle app e pannello nello stile del tema, per le app della home, per tutte o per quelle che scegli.
 - **Gesti a scelta**: swipe nelle quattro direzioni, doppio tocco e pressione lunga aprono un'app, una sua azione rapida, una pagina web o una funzione del launcher, come il blocco dello schermo.
@@ -118,7 +118,7 @@ Swipe, doppio tocco e pressione lunga su uno spazio vuoto si cambiano in imposta
 Si attiva in impostazioni → ricerca privata, con una password del launcher oppure con impronta, volto o PIN del telefono. Da quel momento:
 
 - per entrare scrivi `su` nella ricerca della home e conferma; il comando si può cambiare e non finisce mai nella ricerca web;
-- in modalità privata i risultati sono raggruppati per fonte: app, contatti, calendario, file, foto e video, azioni rapide, "cerca in un'app". Ogni fonte si accende a parte e si può riordinare;
+- in modalità privata i risultati sono raggruppati per fonte: app, contatti, calendario, file, azioni rapide, "cerca in un'app". Ogni fonte si accende a parte e si può riordinare;
 - per uscire tocca il lucchetto aperto, scrivi `exit` oppure aspetta il ritorno automatico, allo spegnimento dello schermo o dopo qualche minuto senza usare il launcher;
 - la pagina delle impostazioni compare solo in modalità privata, e dopo un riavvio si riparte sempre in modalità pubblica.
 
@@ -133,7 +133,7 @@ Nessuna pubblicità e nessun account. I permessi servono solo se attivi la funzi
 - **Accesso alle notifiche**: numero accanto alle app, sezione "notifiche" e pannello. Le notifiche restano in memoria: non vengono salvate né inviate.
 - **Accessibilità**: blocco dello schermo con un gesto (Android 9 o successivo). Il servizio non legge le schermate.
 - **Posizione approssimativa**: meteo del luogo in cui ti trovi. In alternativa scrivi la città a mano.
-- **Contatti, telefono, calendario, foto e video, accesso a tutti i file, impronta**: solo per la modalità privata, ciascuno quando accendi la fonte che lo usa. Non escono dal telefono. La password è salvata come hash e, come i comandi, non finisce nell'export.
+- **Contatti, telefono, calendario, accesso a tutti i file, impronta**: solo per la modalità privata, ciascuno quando accendi la fonte che lo usa. Non escono dal telefono. La password è salvata come hash e, come i comandi, non finisce nell'export.
 
 Se Android blocca notifiche o accessibilità: informazioni app, menu ⋮, "Consenti impostazioni con limitazioni".
 

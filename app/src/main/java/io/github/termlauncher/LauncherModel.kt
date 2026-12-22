@@ -531,7 +531,6 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
                         when (s) {
                             Source.CONTACTS -> sources.contacts(q, max)
                             Source.CALENDAR -> sources.events(q, max)
-                            Source.MEDIA -> sources.media(q, max)
                             Source.FILES -> findFiles(fileIndex, q, max)
                             Source.SHORTCUTS -> search(shortcutHits(), q) { it.title }.take(max)
                             Source.APP_SEARCH -> appSearchHits(q).take(max)
@@ -558,7 +557,6 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
         when (h) {
             is ContactHit -> {}
             is EventHit -> start(sources.openEvent(h))
-            is MediaHit -> start(sources.openMedia(h))
             is FileHit -> sources.openFile(h)?.let(::start) ?: toast("impossibile aprire ${h.title}")
             is ShortcutHit -> open(h.info)
             is AppSearchHit -> sources.appSearch(h.pkg, h.query)?.let(::start) ?: toast("impossibile cercare in ${h.label}")

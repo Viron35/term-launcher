@@ -13,7 +13,6 @@ import android.os.Build
 import android.os.Environment
 import android.provider.CalendarContract
 import android.provider.ContactsContract
-import android.provider.MediaStore
 import android.text.format.DateFormat
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
@@ -40,10 +39,6 @@ data class EventHit(val id: Long, override val title: String, val begin: Long, v
 
 data class FileHit(val path: String, override val title: String, override val detail: String) : Hit {
     override val key get() = "file:$path"
-}
-
-data class MediaHit(val uri: Uri, override val title: String, val mime: String, override val detail: String) : Hit {
-    override val key get() = "media:$uri"
 }
 
 class ShortcutHit(val info: ShortcutInfo, override val detail: String) : Hit {
@@ -76,11 +71,6 @@ class PrivateSources(private val context: Context) {
     fun permissions(s: Source): Array<String> = when (s) {
         Source.CONTACTS -> arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE)
         Source.CALENDAR -> arrayOf(Manifest.permission.READ_CALENDAR)
-        Source.MEDIA -> when {
-            Build.VERSION.SDK_INT >= 34 -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
-            Build.VERSION.SDK_INT >= 33 -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
-            else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
-        }
         Source.FILES -> if (Build.VERSION.SDK_INT >= 30) emptyArray() else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
         else -> emptyArray()
     }
@@ -88,11 +78,6 @@ class PrivateSources(private val context: Context) {
     fun granted(s: Source) = when (s) {
         Source.CONTACTS -> has(Manifest.permission.READ_CONTACTS)
         Source.CALENDAR -> has(Manifest.permission.READ_CALENDAR)
-        Source.MEDIA -> when {
-            Build.VERSION.SDK_INT >= 34 -> has(Manifest.permission.READ_MEDIA_IMAGES) || has(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
-            Build.VERSION.SDK_INT >= 33 -> has(Manifest.permission.READ_MEDIA_IMAGES)
-            else -> has(Manifest.permission.READ_EXTERNAL_STORAGE)
-        }
         Source.FILES -> if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager() else has(Manifest.permission.READ_EXTERNAL_STORAGE)
         else -> true
     }
@@ -170,28 +155,6 @@ class PrivateSources(private val context: Context) {
 
     fun openEvent(e: EventHit) = Intent(Intent.ACTION_VIEW, ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, e.id))
         .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, e.begin).putExtra(CalendarContract.EXTRA_EVENT_END_TIME, e.end)
-
-    // --- foto e video
-
-    fun media(q: String, max: Int): List<MediaHit> {
-        if (!granted(Source.MEDIA)) return emptyList()
-        val found = listOf(
-            MediaStore.Images.Media.EXTERNAL_CONTENT_URI to "image/*",
-            MediaStore.Video.Media.EXTERNAL_CONTENT_URI to "video/*",
-        ).flatMap { (base, fallback) ->
-            val cols = arrayOf(
-                MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.MIME_TYPE,
-                MediaStore.Images.ImageColumns.BUCKET_DISPLAY_NAME, MediaStore.MediaColumns.DATE_MODIFIED,
-            )
-            val where = "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ? ESCAPE '\\' OR ${MediaStore.Images.ImageColumns.BUCKET_DISPLAY_NAME} LIKE ? ESCAPE '\\'"
-            resolver.query(base, cols, where, arrayOf(likeArg(q), likeArg(q)), "${MediaStore.MediaColumns.DATE_MODIFIED} DESC").rows(max) {
-                it.getLong(4) to MediaHit(ContentUris.withAppendedId(base, it.getLong(0)), it.getString(1).orEmpty(), it.getString(2) ?: fallback, it.getString(3).orEmpty())
-            }
-        }
-        return found.sortedByDescending { it.first }.map { it.second }.take(max)
-    }
-
-    fun openMedia(m: MediaHit) = Intent(Intent.ACTION_VIEW).setDataAndType(m.uri, m.mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
 
     // --- file
 
