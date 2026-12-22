@@ -4,8 +4,11 @@ import android.Manifest
 import android.app.Application
 import android.app.WallpaperManager
 import android.app.role.RoleManager
+import android.content.BroadcastReceiver
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.LauncherActivityInfo
 import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
@@ -17,6 +20,7 @@ import android.location.Location
 import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.os.UserHandle
 import android.os.UserManager
 import android.service.notification.NotificationListenerService
@@ -29,11 +33,15 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -100,6 +108,7 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
 
     private val callback = object : LauncherApps.Callback() {
         override fun onPackageRemoved(packageName: String, user: UserHandle) {
+            shortcutCache = null
             installed.filter { it.component.packageName == packageName && it.user == user }
                 .forEach { gone -> update { it.uninstalled(gone.key) } }
             val serial = users.getSerialNumberForUser(user)
@@ -107,8 +116,8 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
                 .forEach { gone -> update { it.removeFromHome(gone.id) } }
             reload()
         }
-        override fun onPackageAdded(packageName: String, user: UserHandle) = reload()
-        override fun onPackageChanged(packageName: String, user: UserHandle) = reload()
+        override fun onPackageAdded(packageName: String, user: UserHandle) { shortcutCache = null; reload() }
+        override fun onPackageChanged(packageName: String, user: UserHandle) { shortcutCache = null; reload() }
         override fun onPackagesAvailable(names: Array<out String>, user: UserHandle, replacing: Boolean) = reload()
         override fun onPackagesUnavailable(names: Array<out String>, user: UserHandle, replacing: Boolean) = reload()
     }
@@ -118,7 +127,10 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
         reload()
     }
 
-    override fun onCleared() = launcherApps.unregisterCallback(callback)
+    override fun onCleared() {
+        launcherApps.unregisterCallback(callback)
+        exitPrivate()
+    }
 
     fun update(change: (Config) -> Config) {
         val old = config
@@ -356,6 +368,201 @@ class LauncherModel(private val app: Application) : AndroidViewModel(app) {
     fun remove(e: HomeEntry) {
         update { it.removeFromHome(e.id) }
         e.pin?.let(::syncPins)
+    }
+
+    // --- modalità privata
+
+    private val sources = PrivateSources(app)
+
+    /** Come si sblocca. Sta in una chiave a parte: l'export legge solo [config]. */
+    var lock by mutableStateOf(prefs.getString("privateLock", null)?.let { runCatching { json.decodeFromString<PrivateLock>(it) }.getOrNull()?.sanitized() } ?: PrivateLock())
+        private set
+
+    /** Mai salvato: dopo un riavvio del launcher o del telefono si riparte in modalità pubblica. */
+    var privateMode by mutableStateOf(false)
+        private set
+
+    fun updateLock(change: (PrivateLock) -> PrivateLock) {
+        lock = change(lock).sanitized()
+        prefs.edit().putString("privateLock", json.encodeToString(PrivateLock.serializer(), lock)).apply()
+        if (privateMode) { watch(); touch() }
+    }
+
+    /** Attiva la modalità privata con una password; poi si è già dentro. */
+    fun setPassword(password: String) = viewModelScope.launch {
+        val hash = withContext(Dispatchers.Default) { hashPassword(password) }
+        updateLock { it.copy(method = Unlock.PASSWORD, hash = hash) }
+        enterPrivate()
+    }
+
+    fun useDeviceLock() {
+        updateLock { it.copy(method = Unlock.DEVICE, hash = "") }
+        enterPrivate()
+    }
+
+    /** Dimentica password e comandi e torna pubblica. */
+    fun disablePrivate() {
+        exitPrivate()
+        updateLock { PrivateLock() }
+    }
+
+    private var failures = 0
+    private var waitUntil = 0L
+
+    /** Dopo cinque password sbagliate si aspetta mezzo minuto. */
+    fun tryPassword(password: String, done: (Boolean) -> Unit) {
+        val now = SystemClock.elapsedRealtime()
+        if (now < waitUntil) return toast("troppi tentativi: riprova fra ${(waitUntil - now) / 1000 + 1} secondi")
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.Default) { checkPassword(password, lock.hash) }
+            if (ok) { failures = 0; enterPrivate() } else {
+                failures++
+                if (failures >= 5) { failures = 0; waitUntil = SystemClock.elapsedRealtime() + 30_000 }
+                toast("password errata")
+            }
+            done(ok)
+        }
+    }
+
+    fun enterPrivate() {
+        if (!lock.ready) return
+        privateMode = true
+        watch()
+        touch()
+        prepareSources()
+    }
+
+    fun exitPrivate() {
+        if (!privateMode) return
+        privateMode = false
+        watch()
+        fileIndex = emptyList()
+        shortcutCache = null
+        indexJob?.cancel()
+    }
+
+    private var screenOff: BroadcastReceiver? = null
+    private var idleJob: Job? = null
+    private var idleAt = Long.MAX_VALUE
+
+    /** Accende e spegne i controlli del ritorno automatico secondo lo stato. */
+    private fun watch() {
+        val want = privateMode && lock.onScreenOff
+        if (want && screenOff == null) {
+            screenOff = object : BroadcastReceiver() { override fun onReceive(c: Context, i: Intent) = exitPrivate() }
+                .also { ContextCompat.registerReceiver(app, it, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED) }
+        } else if (!want && screenOff != null) {
+            runCatching { app.unregisterReceiver(screenOff) }
+            screenOff = null
+        }
+        if (!privateMode || lock.minutes <= 0) { idleJob?.cancel(); idleAt = Long.MAX_VALUE }
+    }
+
+    /** Ogni tocco nel launcher rimanda il ritorno automatico. Il tempo conta anche mentre il telefono dorme. */
+    fun touch() {
+        if (!privateMode || lock.minutes <= 0) return
+        idleAt = SystemClock.elapsedRealtime() + lock.minutes * 60_000L
+        idleJob?.cancel()
+        idleJob = viewModelScope.launch { delay(lock.minutes * 60_000L); exitPrivate() }
+    }
+
+    /** Al ritorno nel launcher: se è passato il tempo, si esce prima di mostrare qualcosa. */
+    fun checkIdle() {
+        if (privateMode && SystemClock.elapsedRealtime() >= idleAt) exitPrivate()
+    }
+
+    /** Cresce a ogni ritorno nel launcher: i permessi concessi altrove si rileggono. */
+    var resumes by mutableIntStateOf(0)
+        private set
+
+    fun resumed() {
+        resumes++
+        // L'accesso ai file si concede da una pagina di Android: l'indice va fatto al ritorno.
+        if (privateMode && privateSearch.isOn(Source.FILES) && fileIndex.isEmpty() && indexJob?.isActive != true && granted(Source.FILES)) indexFiles()
+    }
+
+    private var fileIndex: List<FileEntry> = emptyList()
+    private var indexedAt = 0L
+    private var indexJob: Job? = null
+    @Volatile private var shortcutCache: List<ShortcutHit>? = null
+
+    private val privateSearch get() = config.privateSearch
+
+    private fun prepareSources() {
+        if (privateSearch.isOn(Source.FILES)) indexFiles()
+    }
+
+    /** Rilegge le cartelle dei file, in background. */
+    fun indexFiles() {
+        if (!privateMode) return
+        indexJob?.cancel()
+        indexJob = viewModelScope.launch {
+            val folders = privateSearch.folders
+            fileIndex = withContext(Dispatchers.IO) { sources.indexFiles(folders) }
+            indexedAt = SystemClock.elapsedRealtime()
+        }
+    }
+
+    fun permissions(s: Source) = sources.permissions(s)
+
+    fun granted(s: Source) = sources.granted(s)
+
+    fun setSource(s: Source, on: Boolean) {
+        update { it.copy(privateSearch = it.privateSearch.set(s, on)) }
+        if (on && s == Source.FILES) indexFiles()
+    }
+
+    fun topFolders() = sources.topFolders()
+
+    /** Le app in cui cercare: quelle scelte o, finché non si sceglie, quelle installate con uno schema noto. */
+    val searchApps get() = privateSearch.searchApps ?: visible.map { it.component.packageName }.distinct().filter { it in KNOWN_SEARCH }
+
+    fun searchable(packages: List<String>) = sources.searchable(packages)
+
+    /** I risultati di ogni fonte accesa, tranne le app. Fuori dalla modalità privata non legge niente. */
+    suspend fun searchPrivate(q: String): Map<Source, List<Hit>> {
+        if (!privateMode || q.isBlank()) return emptyMap()
+        val max = privateSearch.max
+        if (privateSearch.isOn(Source.FILES) && SystemClock.elapsedRealtime() - indexedAt > 10 * 60_000L && indexJob?.isActive != true) indexFiles()
+        return coroutineScope {
+            privateSearch.active.filter { it != Source.APPS }.map { s ->
+                async(Dispatchers.IO) {
+                    s to runCatching {
+                        when (s) {
+                            Source.CONTACTS -> sources.contacts(q, max)
+                            Source.CALENDAR -> sources.events(q, max)
+                            Source.MEDIA -> sources.media(q, max)
+                            Source.FILES -> findFiles(fileIndex, q, max)
+                            Source.SHORTCUTS -> search(shortcutHits(), q) { it.title }.take(max)
+                            Source.APP_SEARCH -> appSearchHits(q).take(max)
+                            Source.APPS -> emptyList()
+                        }
+                    }.onFailure { Log.w("term-launcher", "ricerca $s", it) }.getOrDefault(emptyList())
+                }
+            }.awaitAll().toMap()
+        }.takeIf { privateMode }.orEmpty()
+    }
+
+    private fun shortcutHits(): List<ShortcutHit> = shortcutCache ?: visible.flatMap { a -> shortcuts(a).map { ShortcutHit(it, a.label) } }.also { shortcutCache = it }
+
+    private fun appSearchHits(q: String): List<AppSearchHit> {
+        val chosen = searchApps.toSet()
+        return visible.filter { it.component.packageName in chosen }.distinctBy { it.component.packageName }
+            .map { AppSearchHit(it.component.packageName, it.label, q) }
+    }
+
+    fun contactActions(c: ContactHit) = runCatching { sources.contactActions(c) }.getOrDefault(emptyList())
+
+    /** Apre un risultato; i contatti hanno un loro menu, che apre la home. */
+    fun open(h: Hit) {
+        when (h) {
+            is ContactHit -> {}
+            is EventHit -> start(sources.openEvent(h))
+            is MediaHit -> start(sources.openMedia(h))
+            is FileHit -> sources.openFile(h)?.let(::start) ?: toast("impossibile aprire ${h.title}")
+            is ShortcutHit -> open(h.info)
+            is AppSearchHit -> sources.appSearch(h.pkg, h.query)?.let(::start) ?: toast("impossibile cercare in ${h.label}")
+        }
     }
 
     // --- aggiornamenti

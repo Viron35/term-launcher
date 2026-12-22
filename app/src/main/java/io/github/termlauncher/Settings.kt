@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -39,7 +40,8 @@ import kotlin.math.abs
 private class Ask(val title: String, val initial: String, val tip: String? = null, val swatches: Boolean = false, val ok: (String) -> Boolean)
 
 enum class Page(val title: String) {
-    LOOK("stile, colori e font"), HOME("home"), GESTURES("gesti"), LIST("tutte le app"), NOTES("notifiche"), WEB("meteo e ricerca"), SYSTEM("sistema, file e aggiornamenti")
+    LOOK("stile, colori e font"), HOME("home"), GESTURES("gesti"), LIST("tutte le app"), NOTES("notifiche"), WEB("meteo e ricerca"),
+    PRIVATE("ricerca privata"), SYSTEM("sistema, file e aggiornamenti")
 }
 
 internal val ALIGN_NAMES = listOf("sinistra", "centro", "destra")
@@ -61,6 +63,9 @@ fun Settings(m: LauncherModel, listLook: Look, start: Page?, close: () -> Unit, 
     val back = { if (page == start) close() else page = null }
     BackHandler(onBack = back)
     var ask by remember { mutableStateOf<Ask?>(null) }
+    // Attivata, la pagina della modalità privata si vede solo da dentro: chi apre le impostazioni non deve scoprirla.
+    val privateShown = !m.lock.ready || m.privateMode
+    LaunchedEffect(privateShown) { if (!privateShown && page == Page.PRIVATE) page = null }
     val exportTheme = rememberLauncherForActivityResult(CreateDocument("application/json")) { it?.let { u -> m.export(u, true) } }
     val exportAll = rememberLauncherForActivityResult(CreateDocument("application/json")) { it?.let { u -> m.export(u, false) } }
     val import = rememberLauncherForActivityResult(OpenDocument()) { it?.let(m::import) }
@@ -81,7 +86,7 @@ fun Settings(m: LauncherModel, listLook: Look, start: Page?, close: () -> Unit, 
         key(page) {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                 when (page) {
-                    null -> Page.entries.forEach { p -> Row2(p.title + if (p == Page.SYSTEM) m.updateMark else "", "›") { page = p } }
+                    null -> Page.entries.filter { it != Page.PRIVATE || privateShown }.forEach { p -> Row2(p.title + if (p == Page.SYSTEM) m.updateMark else "", "›") { page = p } }
                     Page.LOOK -> {
                         Head("stile")
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -126,13 +131,15 @@ fun Settings(m: LauncherModel, listLook: Look, start: Page?, close: () -> Unit, 
                         Row2("ora su una riga propria", yes(t.bigClock)) { m.theme { it.copy(bigClock = !it.bigClock, timeSize = it.timeSp) } }
 
                         Head("righe")
-                        c.blocks.forEach { b ->
+                        // Il lucchetto si vede solo in modalità privata, come la sua riga qui.
+                        val hiddenBlocks = if (m.privateMode) emptySet() else setOf(BlockType.LOCK)
+                        c.blocks.filter { it.type !in hiddenBlocks }.forEach { b ->
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Line(look.check(b.on, b.type.label), Modifier.weight(1f).padding(vertical = 4.dp), align = TextAlign.Start) {
                                     m.update { it.toggleBlock(b.type) }
                                 }
-                                Key("↑") { m.update { it.moveBlock(b.type, -1) } }
-                                Key("↓") { m.update { it.moveBlock(b.type, 1) } }
+                                Key("↑") { m.update { it.moveBlock(b.type, -1, hiddenBlocks) } }
+                                Key("↓") { m.update { it.moveBlock(b.type, 1, hiddenBlocks) } }
                             }
                         }
                         Row2("contenuto", if (c.bottom) "in basso" else "in alto") { m.update { it.copy(bottom = !it.bottom) } }
@@ -215,6 +222,7 @@ fun Settings(m: LauncherModel, listLook: Look, start: Page?, close: () -> Unit, 
                             }
                         }
                     }
+                    Page.PRIVATE -> if (privateShown) PrivatePage(m, show)
                     Page.SYSTEM -> {
                         Row2("launcher predefinito", if (m.isDefault) "sì" else "no, imposta", requestDefault)
 
@@ -285,7 +293,7 @@ private fun TextOptions(t: Theme, set: ((Theme) -> Theme) -> Unit) {
 }
 
 @Composable
-private fun Head(text: String) = Line(LocalLook.current.head(text), Modifier.fillMaxWidth().padding(top = 18.dp), accent = true, align = TextAlign.Start)
+internal fun Head(text: String) = Line(LocalLook.current.head(text), Modifier.fillMaxWidth().padding(top = 18.dp), accent = true, align = TextAlign.Start)
 
 @Composable
 internal fun Row2(name: String, value: String, onClick: () -> Unit) {

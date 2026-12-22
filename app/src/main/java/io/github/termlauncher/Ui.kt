@@ -49,6 +49,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
@@ -151,7 +153,7 @@ fun Line(
 @Composable
 fun TextLine(
     text: String, modifier: Modifier = Modifier, accent: Boolean = false, maxLines: Int = Int.MAX_VALUE,
-    align: Align? = null, onLongClick: (() -> Unit)? = null, onClick: () -> Unit,
+    align: Align? = null, scale: Float = 1f, onLongClick: (() -> Unit)? = null, onClick: () -> Unit,
 ) {
     val side = align ?: LocalLook.current.theme.align
     val alignment = when (side) {
@@ -160,7 +162,7 @@ fun TextLine(
         Align.RIGHT -> Alignment.CenterEnd
     }
     Box(modifier.fillMaxWidth(), contentAlignment = alignment) {
-        Line(text, accent = accent, align = side.text, maxLines = maxLines, onLongClick = onLongClick, onClick = onClick)
+        Line(text, accent = accent, align = side.text, scale = scale, maxLines = maxLines, onLongClick = onLongClick, onClick = onClick)
     }
 }
 
@@ -245,7 +247,10 @@ fun MenuLine(text: String, onClick: () -> Unit) =
     Line(LocalLook.current.ui(text), Modifier.fillMaxWidth().heightIn(min = LocalLook.current.rowHeight).padding(vertical = 4.dp), align = TextAlign.Start, onClick = onClick)
 
 @Composable
-fun Prompt(title: String, initial: String, onDismiss: () -> Unit, tip: String? = null, extra: @Composable () -> Unit = {}, onOk: (String) -> Unit) {
+fun Prompt(
+    title: String, initial: String, onDismiss: () -> Unit, tip: String? = null, secret: Boolean = false,
+    extra: @Composable () -> Unit = {}, onOk: (String) -> Unit,
+) {
     val look = LocalLook.current
     var value by remember { mutableStateOf(TextFieldValue(initial, TextRange(initial.length))) }
     val focus = remember { FocusRequester() }
@@ -253,12 +258,16 @@ fun Prompt(title: String, initial: String, onDismiss: () -> Unit, tip: String? =
         BasicTextField(
             value, { value = it }, Modifier.fillMaxWidth().border(1.dp, look.accent).padding(10.dp).focusRequester(focus),
             textStyle = look.style, singleLine = true, cursorBrush = SolidColor(look.accent),
-            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onAny = { onOk(value.text.trim()) }),
+            visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+            keyboardOptions = KeyboardOptions(
+                autoCorrectEnabled = false, imeAction = ImeAction.Done, keyboardType = if (secret) KeyboardType.Password else KeyboardType.Text,
+            ),
+            // Una password si confronta così com'è, spazi compresi.
+            keyboardActions = KeyboardActions(onAny = { onOk(if (secret) value.text else value.text.trim()) }),
         )
         if (tip != null) Tip(tip)
         extra()
-        MenuLine(look.ok) { onOk(value.text.trim()) }
+        MenuLine(look.ok) { onOk(if (secret) value.text else value.text.trim()) }
     }
     LaunchedEffect(Unit) { focus.requestFocus() }
 }

@@ -42,6 +42,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -62,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -90,6 +92,7 @@ fun Home(
     val reset = { focus.clearFocus(); keyboard?.hide(); if (query.isNotEmpty()) searchSession++; query = ""; searchAsked = false }
     val launch = { a: AppItem -> reset(); m.open(a) }
     val weather = { reset(); if (!m.openWeatherApp()) openWeather() }
+    val unlock = rememberUnlock(m, show)
     val run by rememberUpdatedState { g: Gesture ->
         reset()
         val a = m.config.action(g)
@@ -101,6 +104,7 @@ fun Home(
             LauncherAction.LOCK -> if (!LockService.lock()) show(Sheet.LockAccess)
             LauncherAction.SETTINGS -> openSettings()
             LauncherAction.WEATHER -> weather()
+            LauncherAction.PRIVATE -> if (m.privateMode) m.exitPrivate() else unlock()
             null -> if (a == null) show(Sheet.PickAction(g)) else if (!m.run(a)) {
                 m.toast("${m.label(a)}: non c'è più, scegli un'altra azione")
                 show(Sheet.PickAction(g))
@@ -130,6 +134,13 @@ fun Home(
     }
     val searching = query.isNotBlank()
     val placed = searching && c.searchPlace != SearchPlace.HOME
+    val secret = m.privateMode
+    val hits by produceState<Map<Source, List<Hit>>>(emptyMap(), query, secret) {
+        if (!secret || query.isBlank()) value = emptyMap()
+        else { delay(120); value = m.searchPrivate(query.trim()) } // si aspetta che si smetta di scrivere
+    }
+    val lockOn = secret && c.blocks.any { it.type == BlockType.LOCK && it.on }
+    val lockEnd = lockOn && c.privateSearch.lock.end
 
     BoxWithConstraints(
         Modifier.fillMaxSize().edgeSwipe(
@@ -154,7 +165,7 @@ fun Home(
             // Le righe informative consecutive (ora, data...) stanno sulla stessa riga.
             val groups = mutableListOf<MutableList<BlockType>>()
             for (b in c.blocks) {
-                val on = b.on || (searchAsked && b.type == BlockType.SEARCH)
+                val on = (b.on || (searchAsked && b.type == BlockType.SEARCH)) && (b.type != BlockType.LOCK || (lockOn && !lockEnd))
                 if (!on || (searching && b.type != BlockType.SEARCH)) continue
                 val last = groups.lastOrNull()?.first()
                 val alone = c.theme.bigClock && (b.type == BlockType.TIME || last == BlockType.TIME)
@@ -165,7 +176,16 @@ fun Home(
                 when (g.first()) {
                     BlockType.WEATHER -> WeatherLine(m, weather) { reset(); openWeather() }
                     BlockType.SEARCH -> {
-                        val go = { val q = query.trim(); if (q.isNotEmpty()) { reset(); m.searchWeb(q) } }
+                        val go = {
+                            val q = query.trim()
+                            when {
+                                q.isEmpty() -> {}
+                                // I comandi della modalità privata non finiscono mai nella ricerca web.
+                                !secret && m.lock.isCommand(q) -> { reset(); unlock() }
+                                secret && (m.lock.isExit(q) || m.lock.isCommand(q)) -> { reset(); if (m.lock.isExit(q)) m.exitPrivate() }
+                                else -> { reset(); m.searchWeb(q) }
+                            }
+                        }
                         val web = @Composable { TextLine(look.web(query.trim()), accent = true, onClick = go) }
                         SearchBlock(
                             if (placed) c.searchPlace else SearchPlace.HOME, c.searchShift.dp, free, query,
@@ -175,14 +195,22 @@ fun Home(
                                 key(searchSession) { InputLine(query, { query = it }, look.search, Modifier.focusRequester(field), onDone = go) }
                             },
                             results = {
-                                if (searching) search(m.visible, query) { it.label }.take(8).forEach { a ->
-                                    key(a.key) { AppLine(a, count = m.badge(a), onLongClick = { show(Sheet.App(a.key)) }) { launch(a) } }
+                                val apps = @Composable { max: Int ->
+                                    search(m.visible, query) { it.label }.take(max).forEach { a ->
+                                        key(a.key) { AppLine(a, count = m.badge(a), onLongClick = { show(Sheet.App(a.key)) }) { launch(a) } }
+                                    }
+                                }
+                                if (searching && !secret) apps(8)
+                                if (searching && secret) PrivateResults(m, query, hits, apps) { h ->
+                                    reset()
+                                    if (h is ContactHit) show(Sheet.Contact(h)) else m.open(h)
                                 }
                             },
                             below = { if (searching && !c.webAbove) web() },
                         )
                     }
                     BlockType.APPS -> Column { Gap(); HomeApps(m, false, show, launch) }
+                    BlockType.LOCK -> Column { Gap(); LockLine(m) }
                     BlockType.DRAWER -> Column {
                         Gap()
                         TextLine(look.allApps, accent = true) { openDrawer() }
@@ -190,15 +218,48 @@ fun Home(
                     else -> FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = arrangement, itemVerticalAlignment = Alignment.Bottom) { g.forEach { InfoItem(m, it) } }
                 }
             }
-            if (!searching && c.blocks.any { it.type == BlockType.APPS && it.on }) {
+            val endApps = c.blocks.any { it.type == BlockType.APPS && it.on }
+            if (!searching && (endApps || lockEnd)) {
                 if (!c.bottom) Spacer(Modifier.weight(1f))
-                HomeApps(m, true, show, launch)
+                if (endApps) HomeApps(m, true, show, launch)
+                if (lockEnd) LockLine(m)
             }
         }
     }
 }
 
 private val HOME_PADDING = 12.dp
+
+/** I risultati della modalità privata, raggruppati per fonte nell'ordine scelto. */
+@Composable
+private fun PrivateResults(m: LauncherModel, query: String, hits: Map<Source, List<Hit>>, apps: @Composable (Int) -> Unit, open: (Hit) -> Unit) {
+    val look = LocalLook.current
+    val t = look.theme
+    val max = m.config.privateSearch.max
+    for (s in m.config.privateSearch.active) key(s) {
+        val head = @Composable { Line(look.head(s.head), Modifier.fillMaxWidth().padding(top = 6.dp), accent = true) }
+        if (s == Source.APPS) {
+            if (search(m.visible, query) { it.label }.isNotEmpty()) { head(); apps(max) }
+        } else {
+            val list = hits[s].orEmpty()
+            if (list.isNotEmpty()) head()
+            list.forEach { h ->
+                key(h.key) { TextLine(t.prefix + t.format(h.title) + if (h.detail.isEmpty()) "" else " · " + h.detail, maxLines = 1) { open(h) } }
+            }
+        }
+    }
+}
+
+/** Il lucchetto aperto: toccandolo si torna in modalità pubblica e sparisce. */
+@Composable
+private fun LockLine(m: LauncherModel) {
+    val t = LocalLook.current.theme
+    val ls = m.config.privateSearch.lock
+    TextLine(
+        ls.text, Modifier.padding(top = ls.gap.dp), accent = true, align = ls.align,
+        scale = if (ls.size > 0) ls.size.toFloat() / t.size else 1f,
+    ) { m.exitPrivate() }
+}
 
 /**
  * Campo, risultati e riga sotto. Con un [place] diverso da HOME occupa tutto lo spazio [free] e ci mette il campo dove serve;

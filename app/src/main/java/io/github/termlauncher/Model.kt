@@ -42,7 +42,9 @@ enum class NotifApps(val label: String) { HOME("solo quelle della home"), ALL("t
 enum class Deco { TERMINAL, PLAIN }
 enum class BlockType(val label: String) {
     TIME("ora"), DATE("data"), BATTERY("batteria"), ALARM("prossima sveglia"),
-    WEATHER("meteo"), SEARCH("ricerca"), APPS("app"), DRAWER("riga tutte le app");
+    WEATHER("meteo"), SEARCH("ricerca"), APPS("app"), DRAWER("riga tutte le app"),
+    /** Il lucchetto aperto: si vede solo in modalità privata. */
+    LOCK("lucchetto");
 
     val isInfo get() = this == TIME || this == DATE || this == BATTERY || this == ALARM
 }
@@ -159,6 +161,8 @@ enum class Gesture(val label: String) {
 enum class LauncherAction(val label: String) {
     APPS("tutte le app"), NOTES("pannello notifiche"), SHADE("notifiche di Android"), SEARCH("ricerca"),
     LOCK("blocca lo schermo"), SETTINGS("impostazioni"), WEATHER("meteo"),
+    /** Entra o esce dalla modalità privata; si sceglie solo dopo averla attivata. */
+    PRIVATE("modalità privata"),
 }
 
 /** Cosa fa un gesto. È valorizzato al massimo uno fra [app], [pin], [link] e [launcher]; nessuno: non fa niente. */
@@ -250,7 +254,7 @@ data class City(val name: String, val lat: Double, val lon: Double)
 val DEFAULT_BLOCKS = listOf(
     Block(BlockType.TIME), Block(BlockType.DATE),
     Block(BlockType.BATTERY, false), Block(BlockType.ALARM, false),
-    Block(BlockType.WEATHER), Block(BlockType.SEARCH), Block(BlockType.APPS), Block(BlockType.DRAWER),
+    Block(BlockType.WEATHER), Block(BlockType.SEARCH), Block(BlockType.APPS), Block(BlockType.DRAWER), Block(BlockType.LOCK),
 )
 
 const val GOOGLE = "https://www.google.com/search?q=%s"
@@ -296,6 +300,7 @@ data class Config(
     val letterBar: Boolean = true,
     /** Controlla una volta al giorno se su GitHub c'è una versione nuova. */
     val updateCheck: Boolean = false,
+    val privateSearch: PrivateSearch = PrivateSearch(),
 ) {
     val listTheme get() = list?.on(theme) ?: theme
     val listCount get() = notifCountList ?: notifCount
@@ -332,6 +337,7 @@ data class Config(
                 .let { if (it.reachSettings) it else it + (Gesture.LONG_PRESS.name to GestureAction(launcher = LauncherAction.SETTINGS)) },
             searchShift = searchShift.coerceIn(searchPlace.shifts),
             searchUrl = if (isSearchUrl(searchUrl)) searchUrl else GOOGLE,
+            privateSearch = privateSearch.sanitized(),
         )
     }
 
@@ -353,7 +359,12 @@ data class Config(
 
     fun resetStyle() = copy(theme = STYLES.first { it.style == theme.style })
 
-    fun moveBlock(type: BlockType, delta: Int) = copy(blocks = blocks.moved(blocks.indexOfFirst { it.type == type }, delta))
+    /** Le righe in [skip] non si vedono nell'elenco: si salta oltre, così ogni tocco sposta qualcosa. */
+    fun moveBlock(type: BlockType, delta: Int, skip: Set<BlockType> = emptySet()): Config {
+        val from = blocks.indexOfFirst { it.type == type }
+        val to = generateSequence(from + delta) { it + delta }.takeWhile { it in blocks.indices }.firstOrNull { blocks[it].type !in skip } ?: return this
+        return copy(blocks = blocks.moved(from, to - from))
+    }
 
     fun toggleBlock(type: BlockType) = copy(blocks = blocks.map { if (it.type == type) it.copy(on = !it.on) else it })
 
@@ -480,16 +491,15 @@ fun normalize(s: String): String =
 fun <T> search(items: List<T>, query: String, label: (T) -> String): List<T> {
     val q = normalize(query)
     if (q.isEmpty()) return items
-    return items.mapNotNull { item ->
-        val n = normalize(label(item))
-        val rank = when {
-            n.startsWith(q) -> 0
-            n.split(' ', '-', '_', '.').any { it.startsWith(q) } -> 1
-            q in n -> 2
-            else -> return@mapNotNull null
-        }
-        rank to item
-    }.sortedBy { it.first }.map { it.second }
+    return items.mapNotNull { item -> rank(normalize(label(item)), q)?.let { it to item } }.sortedBy { it.first }.map { it.second }
+}
+
+/** 0: [n] comincia con [q]; 1: una sua parola; 2: lo contiene; null: no. Entrambi già passati da [normalize]. */
+fun rank(n: String, q: String): Int? = when {
+    n.startsWith(q) -> 0
+    n.split(' ', '-', '_', '.').any { it.startsWith(q) } -> 1
+    q in n -> 2
+    else -> null
 }
 
 fun indexLetter(label: String): Char = normalize(label).firstOrNull()?.uppercaseChar()?.takeIf { it in 'A'..'Z' } ?: '#'
