@@ -90,7 +90,7 @@ Su qualsiasi stile puoi applicare una combinazione pronta (verde, ambra, bianco,
   </tr>
 </table>
 
-Puoi cambiare anche font (compreso il tuo, `.ttf` o `.otf`), spessore, dimensione, spaziatura, allineamento, maiuscole e prefisso delle righe.
+In impostazioni → testo cambi spessore, dimensione, spaziatura, allineamento, maiuscole e prefisso delle righe. Il font si sceglie da una pagina con tutti i font, ognuno scritto con sé stesso: toccandone uno lo provi nell'anteprima e lo usi solo dopo "applica". Puoi aggiungere i tuoi font (`.ttf` o `.otf`): restano nell'elenco e si possono eliminare.
 
 ## Installazione
 
