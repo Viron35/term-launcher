@@ -34,6 +34,7 @@ import kotlinx.coroutines.withContext
 fun Sheets(m: LauncherModel, sheet: Sheet, configure: (LauncherActivityInfo) -> Unit, go: (Sheet?) -> Unit) {
     val close = { go(null) }
     val c = m.config
+    if (PrivateSheets(m, sheet, go)) return
     when (sheet) {
         is Sheet.App -> m.byKey[sheet.key]?.let { a ->
             val key = a.key
@@ -152,6 +153,7 @@ fun Sheets(m: LauncherModel, sheet: Sheet, configure: (LauncherActivityInfo) -> 
             MenuLine("nessuna") { m.update { it.copy(weatherApp = null) }; close() }
             m.visible.forEach { a -> MenuLine(a.label) { m.update { it.copy(weatherApp = a.key) }; close() } }
         }
+        else -> {} // in PrivateSheets
     }
 }
 
@@ -258,7 +260,7 @@ private fun ActionPanel(m: LauncherModel, g: Gesture, go: (Sheet?) -> Unit) {
                 MenuLine("apri un'app...") { step = ActionStep.APPS }
                 MenuLine("azione rapida di un'app...") { step = ActionStep.SHORTCUTS }
                 MenuLine("pagina web...") { step = ActionStep.LINK }
-                LauncherAction.entries.forEach { a -> MenuLine(look.selected(now?.launcher == a, a.label)) { pick(GestureAction(launcher = a)) } }
+                LauncherAction.entries.filter { it != LauncherAction.PRIVATE || m.lock.ready }.forEach { a -> MenuLine(look.selected(now?.launcher == a, a.label)) { pick(GestureAction(launcher = a)) } }
                 MenuLine(look.selected(now?.isNone == true, "nessuna azione")) { pick(GestureAction.NONE) }
             }
         }

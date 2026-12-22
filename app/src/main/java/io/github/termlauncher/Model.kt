@@ -161,6 +161,8 @@ enum class Gesture(val label: String) {
 enum class LauncherAction(val label: String) {
     APPS("tutte le app"), NOTES("pannello notifiche"), SHADE("notifiche di Android"), SEARCH("ricerca"),
     LOCK("blocca lo schermo"), SETTINGS("impostazioni"), WEATHER("meteo"),
+    /** Entra o esce dalla modalità privata; si sceglie solo dopo averla attivata. */
+    PRIVATE("modalità privata"),
 }
 
 /** Cosa fa un gesto. È valorizzato al massimo uno fra [app], [pin], [link] e [launcher]; nessuno: non fa niente. */

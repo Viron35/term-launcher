@@ -70,6 +70,14 @@ sealed interface Sheet {
     data object PickWeatherApp : Sheet
     data object PickNotifApps : Sheet
     data class PickAction(val gesture: Gesture) : Sheet
+    data object Unlock : Sheet
+    /** Nuova password; con [confirm] la si scrive una seconda volta. */
+    data class SetPassword(val confirm: String? = null) : Sheet
+    data class Contact(val hit: ContactHit) : Sheet
+    data object PickFolders : Sheet
+    data object PickSearchApps : Sheet
+    data class Command(val exit: Boolean) : Sheet
+    data object LockText : Sheet
 }
 
 class MainActivity : ComponentActivity() {
@@ -122,9 +130,20 @@ class MainActivity : ComponentActivity() {
         readPin(intent)
     }
 
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        model.touch()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        model.checkIdle()
+    }
+
     override fun onResume() {
         super.onResume()
         model.checkNoteAccess()
+        model.resumed()
         model.checkDefault()
         model.refreshWeather()
         model.checkRelease()
